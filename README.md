@@ -73,3 +73,8 @@ Gratsparren werden aufgerundet und an der Traufe nachgeschnitten.
 `Staenderwerk.html` ist die Fassung zum Weitergeben, alles in einer Datei. Nach Änderungen mit `node build.js` neu erzeugen.
 
 3D-Darstellung: [three.js](https://threejs.org) (MIT-Lizenz).
+
+## Lizenz
+[PolyForm Noncommercial 1.0.0](LICENSE.md): Nutzen, verändern und weitergeben ist für nichtkommerzielle Zwecke erlaubt, etwa für
+private Projekte. Beim Weitergeben müssen Lizenz und Urhebervermerk dabei sein. Für kommerzielle Nutzung bitte vorher anfragen.
+Maßgeblich ist der englische Lizenztext.
