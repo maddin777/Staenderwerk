@@ -1,0 +1,508 @@
+/* Oberfläche: Grundriss zeichnen, Wandpläne, Material, Datei, Druck. Rechnet nichts selbst, alles kommt aus engine.js. */
+(function () {
+  'use strict';
+  const E = Engine, $ = id => document.getElementById(id), KEY = 'staenderwerk.v1';
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = (v, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  const RED = '#c8321a', INK = '#1d2126';
+
+  let model, D, view = 'plan', tool = 'sel', sel = null, wallKey = null, picked = null, snap = 100;
+  let undo = [], redo = [], report = null, cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
+  const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
+
+  /* ---------- Zustand ---------- */
+  const store = () => { try { localStorage.setItem(KEY, JSON.stringify(model)); } catch (e) { /* ohne Autospeichern weiter */ } };
+  function set(m, hist = true) {
+    if (hist) { undo.push(JSON.stringify(model)); if (undo.length > 200) undo.shift(); redo = []; }
+    report = null; model = m; D = E.derive(model); store(); draw();
+  }
+  function travel(from, to) {
+    if (!from.length) return; to.push(JSON.stringify(model)); model = JSON.parse(from.pop());
+    sel = draft = picked = report = null; D = E.derive(model); store(); draw();
+  }
+  const newId = () => 'o' + (Math.max(0, ...model.ops.map(o => +o.id.slice(1) || 0)) + 1);
+  const selOp = () => sel && sel.op ? model.ops.find(o => o.id === sel.op) : null;
+  const own = () => [...(model.beams || []), ...(model.posts || [])];
+  const selOwn = () => sel && sel.own ? own().find(o => o.id === sel.own) : null, isBeam = o => o.x1 !== undefined;
+  const ownId = k => k + (Math.max(0, ...own().map(o => +o.id.slice(1) || 0)) + 1);
+  const putOwn = o => isBeam(o) ? { ...model, beams: model.beams.map(q => q.id === o.id ? o : q) } : { ...model, posts: model.posts.map(q => q.id === o.id ? o : q) };
+  const beamSize = () => defs.beam || { w: model.rules.t, h: model.rules.h4 }, postSize = () => defs.post || { w: model.rules.intDepth, d: model.rules.intDepth };
+  const selWall = () => sel && sel.wall ? D.walls.find(w => w.key === sel.wall) : null;
+  function hint(t, bad) { const h = $('hint'); h.textContent = t || ''; h.className = bad ? 'bad' : ''; }
+  function flash(t) { hint(t, true); clearTimeout(hintT); hintT = setTimeout(() => { hintT = 0; toolHint(); }, 2800); }
+
+  /* ---------- Werkzeuge ---------- */
+  const TOOLS = [
+    ['sel', 'Auswahl', 'V', '<path d="M6 3l12 9-6 1.200L9 19z"/>', ''],
+    ['room', 'Raum', 'R', '<path d="M4 5h16v14H4z"/><path d="M2.500 3.500h3v3h-3zM18.500 17.500h3v3h-3z" fill="currentColor"/>', 'Raum: Ecke anklicken, dann die gegenüberliegende Ecke, oder aufziehen'],
+    ['wall', 'Wand', 'W', '<path d="M3 9h18v6H3zM8 9v6M13 9v6M18 9v6"/>', 'Wand: Anfang und Ende anklicken, sie läuft waagerecht oder senkrecht'],
+    ['window', 'Fenster', 'F', '<path d="M5 4h14v16H5zM12 4v16M5 12h14"/>', 'Fenster: auf eine Wand klicken'],
+    ['door', 'Tür', 'T', '<path d="M6 21V3h12v18M3 21h18M14.500 12v1"/>', 'Tür: auf eine Wand klicken'],
+    ['beam', 'Pfette', 'P', '<path d="M2 10h20v4H2zM6 14v7M18 14v7M2 7l10-5 10 5"/>', 'Pfette: Anfang und Ende anklicken. Die Höhe ergibt sich aus dem Dach'],
+    ['post', 'Pfosten', 'O', '<path d="M9 5h6v15H9zM4 5h16M5 20h14"/>', 'Pfosten: Stelle anklicken, am besten auf einer Pfette (gestrichelt = automatisch)'],
+    ['meas', 'Messen', 'M', '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2"/>', 'Messen: zwei Punkte anklicken']];
+  $('tools').innerHTML = TOOLS.map(t => `<button data-tool="${t[0]}" title="${t[1]} (${t[2]})"><svg viewBox="0 0 24 24">${t[3]}</svg>${t[1]}</button>`).join('');
+  function toolHint() { if (!hintT) hint(view === 'plan' || view === 'drei' ? TOOLS.find(t => t[0] === tool)[4] : ''); }
+  function setTool(t) { tool = t; draft = ghost = meas = null; if (t !== 'sel') sel = picked = null; if (view === 'drei' && !['sel', 'window', 'door'].includes(t)) setView('plan'); else draw(); }
+  function setView(v) {
+    view = v; draft = ghost = null; if (v === 'drei' && !['sel', 'window', 'door'].includes(tool)) tool = 'sel';
+    draw();
+    if (v === 'drei') View3D.init($('three'), d3).then(() => { if (view === 'drei') draw3(); });
+  }
+
+  /* ---------- Zeichnung Grundriss ---------- */
+  const svg = $('plan'), X = (c, x) => (x - c.x) * c.k, Y = (c, y) => (y - c.y) * c.k;
+  function fit() {
+    const f = D.foot || [0, 0, 10000, 7000], W = svg.clientWidth || 900, H = svg.clientHeight || 600;
+    const left = 95, k = Math.min((W - left - 95) / (f[2] - f[0]), (H - 170) / (f[3] - f[1]));
+    cam = { k, x: f[0] - (left + (W - left - 60 - (f[2] - f[0]) * k) / 2) / k, y: f[1] - (H - (f[3] - f[1]) * k) / 2 / k };
+  }
+  const txt = (x, y, s, o = {}) => `<text x="${x}" y="${y}" font-size="${o.fs || 13}" text-anchor="middle" fill="${o.fill || INK}" ${o.rot ? `transform="rotate(-90 ${x} ${y})"` : ''} ${o.halo === false ? '' : 'stroke="#fff" stroke-width="4" paint-order="stroke"'}>${s}</text>`;
+  function dim(x1, y1, x2, y2, label, col = INK, fs = 13) {
+    const v = Math.abs(x1 - x2) < Math.abs(y1 - y2), mx = (x1 + x2) / 2, my = (y1 + y2) / 2, tick = (x, y) => `M${x - 4} ${y + 4}L${x + 4} ${y - 4}`;
+    return `<path d="M${x1} ${y1}L${x2} ${y2}${tick(x1, y1)}${tick(x2, y2)}" stroke="${col}" fill="none"/>` + txt(v ? mx - 6 : mx, v ? my : my - 6, label, { rot: v, fill: col, fs });
+  }
+  function drawOp(c, w, o, col, bad) {
+    const h = w.o === 'h', p = E.opPos(o), d = w.depth, a = p - o.w / 2, r = h ? [X(c, a), Y(c, w.c - d / 2), o.w * c.k, d * c.k] : [X(c, w.c - d / 2), Y(c, a), d * c.k, o.w * c.k];
+    let s = `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" fill="${bad ? '#fbe6e1' : '#fff'}" stroke="${col}" stroke-width="1.5"/>`;
+    if (o.kind === 'door') {
+      const l = E.doorLeaf(w, o), P = q => [X(c, q[0]), Y(c, q[1])], [H, T, O] = [l.hinge, l.tip, l.other].map(P), q = o.w * c.k;
+      const sweep = (T[0] - H[0]) * (O[1] - H[1]) - (T[1] - H[1]) * (O[0] - H[0]) > 0 ? 1 : 0;
+      s += `<path d="M${H}L${T}A${q} ${q} 0 0 ${sweep} ${O}" fill="none" stroke="${col}"/>`;
+    } else s += h ? `<path d="M${r[0]} ${r[1] + r[3] / 2}h${r[2]}" stroke="${col}"/>` : `<path d="M${r[0] + r[2] / 2} ${r[1]}v${r[3]}" stroke="${col}"/>`;
+    return s;
+  }
+  function drawTimber(c, live) {   // Pfetten liegen über der Zeichenebene: gestrichelt, eigene kräftiger als automatische
+    const rect = (b, col, fill, sw, dash) => `<rect x="${X(c, b[0])}" y="${Y(c, b[1])}" width="${(b[2] - b[0]) * c.k}" height="${(b[3] - b[1]) * c.k}" fill="${fill}" stroke="${col}" stroke-width="${sw}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`, flat = b => [b[0], b[1], b[3], b[4]];
+    const aim = live && (tool === 'beam' || tool === 'post' || selOwn()); let s = '';
+    for (const a of D.autos) if (a.role === 'Mittelpfette' || aim) s += rect(flat(a.box), '#a5722c', 'none', 1, '5 4');
+    for (const b of D.beams) {
+      const on = live && sel && sel.own === b.id, col = on ? RED : '#8a5a17', cuts = b.pieces.map(p => p.box || p.roof).map(q => Array.isArray(q) ? flat(q) : b.o === 'h' ? [q.c[0] - q.size[0] / 2, b.c - b.w / 2, q.c[0] + q.size[0] / 2, b.c + b.w / 2] : [b.c - b.w / 2, q.c[1] - q.size[0] / 2, b.c + b.w / 2, q.c[1] + q.size[0] / 2]);
+      for (const q of cuts.length ? cuts : [b.o === 'h' ? [b.a0, b.c - b.w / 2, b.a1, b.c + b.w / 2] : [b.c - b.w / 2, b.a0, b.c + b.w / 2, b.a1]]) s += rect(q, col, on ? '#c8321a22' : '#d9a86855', 1.5, '9 3');
+      const m = b.a0 + (b.a1 - b.a0) * .3; s += b.o === 'h' ? txt(X(c, m), Y(c, b.c - b.w / 2) - 5, b.name, { fill: col }) : txt(X(c, b.c + b.w / 2) + 13, Y(c, m) + 4, b.name, { fill: col });
+    }
+    for (const p of D.posts) {
+      const on = live && sel && sel.own === p.id, col = on ? RED : p.box || p.stud ? '#5e3b0c' : '#c8321a', [x0, y0, x1, y1] = [X(c, p.rect[0]), Y(c, p.rect[1]), X(c, p.rect[2]), Y(c, p.rect[3])];
+      s += rect(p.rect, col, p.box ? '#e2b477' : p.stud ? '#fff' : '#fbe6e1', 1.5) + `<path d="M${x0} ${y0}L${x1} ${y1}M${x1} ${y0}L${x0} ${y1}" stroke="${col}"/>` + txt(x1 + 11, y1 + 12, p.name, { fs: 12, fill: col });
+    }
+    return s;
+  }
+  function planMarkup(c, W, H, live) {
+    let s = '';
+    if (live) for (const [st, col] of [[c.k * 100 >= 7 ? 100 : 500, '#f1efea'], [1000, '#e2dfd7']]) {
+      let p = '';
+      for (let x = Math.ceil(c.x / st) * st; X(c, x) < W; x += st) p += `M${X(c, x).toFixed(1)} 0V${H}`;
+      for (let y = Math.ceil(c.y / st) * st; Y(c, y) < H; y += st) p += `M0 ${Y(c, y).toFixed(1)}H${W}`;
+      s += `<path d="${p}" stroke="${col}"/>`;
+    }
+    for (const r of D.rooms) for (const q of r.cells) s += `<rect x="${X(c, q[0])}" y="${Y(c, q[1])}" width="${(q[2] - q[0]) * c.k + .5}" height="${(q[3] - q[1]) * c.k + .5}" fill="#f6ead6"/>`;
+    const sw = live ? selWall() : null;
+    for (const w of D.walls) { const r = E.wallRect(w); s += `<rect x="${X(c, r[0])}" y="${Y(c, r[1])}" width="${(r[2] - r[0]) * c.k}" height="${(r[3] - r[1]) * c.k}" fill="${w === sw ? RED : w.cls === 'ext' ? INK : '#5b626b'}"/>`; }
+    for (const w of D.walls) for (const o of w.ops) { const on = live && sel && sel.op === o.id; s += drawOp(c, w, o, on ? RED : INK, !w.good.includes(o)); }
+    for (const r of D.rooms) s += txt(X(c, r.at[0]), Y(c, r.at[1]) + 5, num(r.area, 1) + ' m²', { fs: 15, halo: false });
+    for (const w of D.walls) {
+      if (w.len * c.k < 45) continue; const m = freeSpot(w), off = (w.depth / 2) * c.k + 12;
+      s += w.o === 'h' ? txt(X(c, m), Y(c, w.c) + off + 5, w.id, { fs: 13, fill: '#7a4d14', halo: false }) : txt(X(c, w.c) + off + 3, Y(c, m) + 4, w.id, { fs: 13, fill: '#7a4d14', halo: false });
+    }
+    s += drawTimber(c, live);
+    if (D.foot) {
+      const f = D.foot, y = Y(c, f[3]) + 54, x = X(c, f[2]) + 58;
+      s += dim(X(c, f[0]), y, X(c, f[2]), y, mm(f[2] - f[0])) + dim(x, Y(c, f[1]), x, Y(c, f[3]), mm(f[3] - f[1]));
+    }
+    return s;
+  }
+  function freeSpot(w) {   // Beschriftung neben die Öffnungen setzen
+    let best = [0, (w.a0 + w.a1) / 2], a = w.a0;
+    for (const o of [...w.ops].sort((p, q) => E.opPos(p) - E.opPos(q)).concat(null)) { const b = o ? E.opPos(o) - o.w / 2 : w.a1; if (b - a > best[0]) best = [b - a, (a + b) / 2]; if (o) a = E.opPos(o) + o.w / 2; }
+    return best[1];
+  }
+  function drawPlan() {
+    if (!cam) fit();
+    const c = cam, W = svg.clientWidth, H = svg.clientHeight; let s = planMarkup(c, W, H, true);
+    const w = selWall(), o = selOp();
+    if (w) { const r = E.wallRect(w); s += w.o === 'h' ? dim(X(c, r[0]), Y(c, r[1]) - 14, X(c, r[2]), Y(c, r[1]) - 14, mm(w.len), RED) : dim(X(c, r[0]) - 14, Y(c, r[1]), X(c, r[0]) - 14, Y(c, r[3]), mm(w.len), RED); }
+    if (o) { const q = E.findWall(D.walls, o); if (q) s += opDims(c, q, o); }
+    if (ghost) s += `<g opacity=".8">${drawOp(c, ghost.w, ghost.o, RED, !!ghost.err)}</g>` + opDims(c, ghost.w, ghost.o);
+    if (draft && mouse) {
+      const m = end(draft, mouse), x = X(c, draft.x), y = Y(c, draft.y), x2 = X(c, m.x), y2 = Y(c, m.y);
+      if (tool === 'room') s += `<rect x="${Math.min(x, x2)}" y="${Math.min(y, y2)}" width="${Math.abs(x - x2)}" height="${Math.abs(y - y2)}" fill="#c8321a18" stroke="${RED}" stroke-width="${Math.max(2, model.rules.extDepth * c.k)}" stroke-opacity=".75"/>` + dim(x, Math.min(y, y2) - 16, x2, Math.min(y, y2) - 16, mm(Math.abs(m.x - draft.x)), RED, 15) + dim(Math.min(x, x2) - 16, y, Math.min(x, x2) - 16, y2, mm(Math.abs(m.y - draft.y)), RED, 15);
+      else s += `<path d="M${x} ${y}L${x2} ${y2}" stroke="${RED}" stroke-opacity=".75" stroke-width="${Math.max(2, (tool === 'beam' ? beamSize().w : model.rules.intDepth) * c.k)}"/>` + dim(x, y - (x === x2 ? 0 : 16), x2, y2 - (x === x2 ? 0 : 16), mm(Math.hypot(m.x - draft.x, m.y - draft.y)), RED, 15);
+    } else if (mouse && (tool === 'room' || tool === 'wall' || tool === 'beam')) s += `<circle cx="${X(c, mouse.x)}" cy="${Y(c, mouse.y)}" r="5" fill="none" stroke="${RED}" stroke-width="2"/>`;
+    if (tool === 'post' && mouse) { const z = postSize(); s += `<rect x="${X(c, mouse.x - z.w / 2)}" y="${Y(c, mouse.y - z.d / 2)}" width="${z.w * c.k}" height="${z.d * c.k}" fill="#c8321a44" stroke="${RED}" stroke-width="1.5"/>`; }
+    const so = selOwn(); if (so && isBeam(so)) {
+      const b = D.beams.find(q => q.id === so.id), e = b.o === 'h' ? [[b.a0, b.c], [b.a1, b.c]] : [[b.c, b.a0], [b.c, b.a1]];
+      s += b.o === 'h' ? dim(X(c, b.a0), Y(c, b.c) - 20, X(c, b.a1), Y(c, b.c) - 20, mm(Math.round(b.a1 - b.a0)), RED) : dim(X(c, b.c) - 20, Y(c, b.a0), X(c, b.c) - 20, Y(c, b.a1), mm(Math.round(b.a1 - b.a0)), RED);
+      for (const q of e) s += `<circle cx="${X(c, q[0])}" cy="${Y(c, q[1])}" r="5" fill="#fff" stroke="${RED}" stroke-width="2"/>`;
+    }
+    if (meas) {
+      const b = meas.b || mouse || meas.a, dx = Math.abs(b.x - meas.a.x), dy = Math.abs(b.y - meas.a.y);
+      s += dim(X(c, meas.a.x), Y(c, meas.a.y), X(c, b.x), Y(c, b.y), mm(Math.round(Math.hypot(dx, dy))) + (dx > 1 && dy > 1 ? ` (${mm(dx)} × ${mm(dy)})` : ''), RED, 15);
+    }
+    svg.innerHTML = s;
+    svg.style.cursor = tool === 'sel' ? 'default' : 'crosshair';
+  }
+  function opDims(c, w, o) {
+    const p = E.opPos(o), a = [w.a0, p - o.w / 2, p + o.w / 2, w.a1]; let s = '';
+    for (let i = 0; i < 3; i++) { if ((a[i + 1] - a[i]) * c.k < 20) continue; s += w.o === 'h' ? dim(X(c, a[i]), Y(c, w.c - w.depth / 2) - 16, X(c, a[i + 1]), Y(c, w.c - w.depth / 2) - 16, mm(a[i + 1] - a[i]), RED) : dim(X(c, w.c - w.depth / 2) - 16, Y(c, a[i]), X(c, w.c - w.depth / 2) - 16, Y(c, a[i + 1]), mm(a[i + 1] - a[i]), RED); }
+    return s;
+  }
+
+  /* ---------- Maus im Grundriss ---------- */
+  const raw = e => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) / cam.k + cam.x, y: (e.clientY - r.top) / cam.k + cam.y }; };
+  const sn = v => Math.round(v / snap) * snap;
+  function snapPt(p) {   // erst vorhandene Wandachsen, dann Raster
+    const lim = 9 / cam.k, near = (v, a) => { let b = null; for (const q of a) if (Math.abs(q - v) < lim && (b === null || Math.abs(q - v) < Math.abs(b - v))) b = q; return b === null ? sn(v) : b; };
+    return { x: near(p.x, model.segs.flatMap(s => [s.x1, s.x2])), y: near(p.y, model.segs.flatMap(s => [s.y1, s.y2])) };
+  }
+  function snapFace(p) {
+    const lim = 9 / cam.k, rs = D.walls.map(E.wallRect), f = (v, a) => { const b = a.filter(q => Math.abs(q - v) < lim).sort((m, n) => Math.abs(m - v) - Math.abs(n - v))[0]; return b === undefined ? Math.round(v / 10) * 10 : b; };
+    return { x: f(p.x, rs.flatMap(r => [r[0], r[2]])), y: f(p.y, rs.flatMap(r => [r[1], r[3]])) };
+  }
+  // Pfosten rasten auf Pfettenachsen, Pfettenenden und -stößen ein, sonst wie Wände
+  function snapPost(p) {
+    const lim = 12 / cam.k, near = (v, a) => a.filter(q => Math.abs(q - v) < lim).sort((m, n) => Math.abs(m - v) - Math.abs(n - v))[0], base = snapPt(p);
+    let best = null; const bars = [...D.beams.map(b => ({ o: b.o, c: b.c, a: b.a0, b: b.a1, j: b.pieces.map(q => q.roof ? q.roof.c[b.o === 'h' ? 0 : 1] + q.roof.size[0] / 2 : q.box[b.o === 'h' ? 3 : 4]) })), ...D.autos.map(q => q.o === 'h' ? { o: 'h', c: (q.box[1] + q.box[4]) / 2, a: q.box[0], b: q.box[3], j: [q.box[0], q.box[3]] } : { o: 'v', c: (q.box[0] + q.box[3]) / 2, a: q.box[1], b: q.box[4], j: [q.box[1], q.box[4]] })];
+    for (const b of bars) { const [u, v] = b.o === 'h' ? [p.x, p.y] : [p.y, p.x], d = Math.abs(v - b.c); if (d < lim && u > b.a - lim && u < b.b + lim && (!best || d < best.d)) best = { d, b, u }; }
+    if (!best) return base;
+    const { b, u } = best, cross = bars.filter(q => q.o !== b.o && q.a <= b.c + 1 && q.b >= b.c - 1).map(q => q.c), wall = D.walls.filter(w => w.o !== b.o && w.a0 - 200 < b.c && w.a1 + 200 > b.c).map(w => w.c);
+    const at = near(u, [...cross, ...wall, ...b.j.filter(j => j > b.a + 1 && j < b.b - 1)]) ?? sn(u);
+    const r = v => Math.round(v * 10) / 10; return b.o === 'h' ? { x: r(at), y: r(b.c) } : { x: r(b.c), y: r(at) };
+  }
+  function ownAt(p) {   // Pfosten liegen über Pfetten
+    const s = 5 / cam.k, q = [...D.posts].reverse().find(o => p.x > o.rect[0] - s && p.x < o.rect[2] + s && p.y > o.rect[1] - s && p.y < o.rect[3] + s); if (q) return q;
+    return [...D.beams].reverse().find(b => { const [u, v] = b.o === 'h' ? [p.x, p.y] : [p.y, p.x]; return Math.abs(v - b.c) < b.w / 2 + s && u > b.a0 - 2 * s && u < b.a1 + 2 * s; });
+  }
+  const end = (a, b) => tool === 'wall' || tool === 'beam' ? (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: b.x, y: a.y } : { x: a.x, y: b.y }) : b;
+  function wallAt(p, slack = 7) {
+    let best = null;
+    for (const w of D.walls) { const r = E.wallRect(w), dx = Math.max(r[0] - p.x, 0, p.x - r[2]), dy = Math.max(r[1] - p.y, 0, p.y - r[3]), d = Math.hypot(dx, dy); if (d < slack / cam.k && (!best || d < best.d)) best = { w, d }; }
+    return best && best.w;
+  }
+  const opAt = (w, p) => w.ops.find(o => Math.abs((w.o === 'h' ? p.x : p.y) - E.opPos(o)) <= o.w / 2);
+  const place = (w, o, along) => ({ ...o, o: w.o, x: w.o === 'h' ? along : w.c, y: w.o === 'h' ? w.c : along });
+  const snapAlong = (w, v) => { const lo = w.a0; return lo + Math.round((v - lo) / Math.min(snap, 50)) * Math.min(snap, 50); };
+
+  function finish(a, b) {
+    b = end(a, b);
+    if (tool === 'room') { if (Math.abs(a.x - b.x) < 500 || Math.abs(a.y - b.y) < 500) return flash('Der Raum ist zu klein, mindestens 500 mm je Seite'); draft = null; set({ ...model, segs: E.addSegs(model.segs, E.roomSegs(a.x, a.y, b.x, b.y)) }); }
+    else if (tool === 'beam') { if (Math.hypot(a.x - b.x, a.y - b.y) < 300) return flash('Die Pfette ist zu kurz, mindestens 300 mm'); draft = null; set({ ...model, beams: [...(model.beams || []), { id: ownId('b'), x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y), ...beamSize() }] }); }
+    else { if (Math.hypot(a.x - b.x, a.y - b.y) < 300) return flash('Die Wand ist zu kurz, mindestens 300 mm'); draft = null; set({ ...model, segs: E.addSegs(model.segs, [{ x1: a.x, y1: a.y, x2: b.x, y2: b.y }]) }); }
+  }
+  function putOpening(g) { if (!g) return flash('Hier ist keine Wand'); if (g.err) return flash('Geht hier nicht: ' + g.err); const o = { ...g.o, id: newId() }; sel = { op: o.id }; ghost = null; tool = 'sel'; set({ ...model, ops: [...model.ops, o] }); }
+  function makeGhost(w, along, sill) { const o = place(w, { id: '?', kind: tool, ...defs[tool] }, snapAlong(w, along)); if (sill !== undefined && tool === 'window') o.sill = sill; return { w, o, err: E.checkOpening(w, o, w.good, model.rules) }; }
+
+  svg.addEventListener('pointerdown', e => {
+    svg.focus({ preventScroll: true }); svg.setPointerCapture(e.pointerId);
+    const p = raw(e);
+    if (e.button === 1 || e.button === 2) { drag = { pan: true, sx: e.clientX, sy: e.clientY, c: { ...cam } }; return; }
+    if (tool === 'post') { const q = snapPost(p); if ((model.posts || []).some(o => Math.hypot(o.x - q.x, o.y - q.y) < 40)) return flash('Hier steht schon ein Pfosten'); return set({ ...model, posts: [...(model.posts || []), { id: ownId('s'), ...q, ...postSize() }] }); }
+    if (tool === 'room' || tool === 'wall' || tool === 'beam') { const q = snapPt(p); mouse = q; if (draft) finish(draft, q); else { draft = q; drag = { draw: true, sx: e.clientX, sy: e.clientY }; } return drawPlan(); }
+    if (tool === 'meas') { const q = snapFace(p); if (meas && !meas.b) meas.b = q; else meas = { a: q }; return drawPlan(); }
+    if (tool === 'window' || tool === 'door') { const w = wallAt(p, 16); return putOpening(w && makeGhost(w, w.o === 'h' ? p.x : p.y)); }
+    picked = null; const t = ownAt(p);
+    if (t) {
+      const o = own().find(q => q.id === t.id), g = 9 / cam.k; sel = { own: o.id }; drag = { own: o, p, before: JSON.stringify(model) };
+      if (isBeam(o)) { const u = t.o === 'h' ? p.x : p.y; if (Math.abs(u - t.a0) < g) drag.grip = 1; else if (Math.abs(u - t.a1) < g) drag.grip = 2; }
+      return draw();
+    }
+    const w = wallAt(p), o = w && opAt(w, p);
+    if (o) { sel = { op: o.id }; drag = { op: o, off: (w.o === 'h' ? p.x : p.y) - E.opPos(o), before: JSON.stringify(model) }; }
+    else if (w) { sel = { wall: w.key }; wallKey = w.key; drag = { wall: w, p, before: JSON.stringify(model), base: model }; }
+    else { sel = null; drag = { pan: true, sx: e.clientX, sy: e.clientY, c: { ...cam } }; }
+    draw();
+  });
+  function dragOp(o, w, along, sill) {
+    const n = place(w, o, snapAlong(w, along)); if (sill !== undefined && o.kind === 'window') n.sill = sill;
+    const others = w.ops.filter(q => q.id !== o.id); if (E.checkOpening(w, n, others, model.rules)) return;
+    const old = model.ops.find(q => q.id === o.id); if (old.x === n.x && old.y === n.y && old.sill === n.sill && old.o === n.o) return;
+    drag.moved = true; set({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) }, false);
+  }
+  function dragOwn(p) {
+    const o = drag.own, dx = p.x - drag.p.x, dy = p.y - drag.p.y; if (!drag.moved && Math.hypot(dx, dy) * cam.k < 5) return; let n;
+    if (!isBeam(o)) n = { ...o, ...snapPost({ x: o.x + dx, y: o.y + dy }) };
+    else {
+      const h = o.y1 === o.y2, k = h ? 'x' : 'y', c = h ? 'y' : 'x';
+      if (drag.grip) { const v = snapPt(p)[k]; if (drag.grip === 1 ? o[k + 2] - v < 300 : v - o[k + 1] < 300) return; n = { ...o, [k + drag.grip]: v }; }
+      else { const q = snapPt({ x: o.x1 + dx, y: o.y1 + dy }), a = sn(h ? dx : dy); n = { ...o, [c + 1]: q[c], [c + 2]: q[c], [k + 1]: o[k + 1] + a, [k + 2]: o[k + 2] + a }; }
+    }
+    if (JSON.stringify(n) === JSON.stringify(selOwn())) return; drag.moved = true; set(putOwn(n), false);
+  }
+  svg.addEventListener('pointermove', e => {
+    const p = raw(e); mouse = tool === 'meas' ? snapFace(p) : tool === 'post' ? snapPost(p) : snapPt(p);
+    if (drag && drag.own) return dragOwn(p);
+    if (drag && drag.pan) { cam = { ...drag.c, x: drag.c.x - (e.clientX - drag.sx) / cam.k, y: drag.c.y - (e.clientY - drag.sy) / cam.k }; return drawPlan(); }
+    if (drag && drag.op) { const w = wallAt(p, 60); if (w) dragOp(selOp(), w, (w.o === 'h' ? p.x : p.y) - (w.o === drag.op.o ? drag.off : 0)); return; }
+    if (drag && drag.wall) {
+      const w = drag.wall, d = w.o === 'h' ? p.y - drag.p.y : p.x - drag.p.x;
+      if (!drag.moved && Math.abs(d) * cam.k < 5) return;
+      const m = E.moveLine(drag.base, w.o, w.c, w.n0, w.n1, sn(w.c + d)), to = m.movedTo ?? w.c; delete m.movedTo; drag.moved = true;
+      set(m, false); const n = D.walls.find(q => q.o === w.o && Math.abs(q.c - to) < 1 && Math.abs(q.n0 - w.n0) < 1); sel = n ? { wall: n.key } : null; if (n) wallKey = n.key; return draw();
+    }
+    if (tool === 'window' || tool === 'door') { const w = wallAt(p, 16); ghost = w ? makeGhost(w, w.o === 'h' ? p.x : p.y) : null; if (!hintT) ghost && ghost.err ? hint('Geht hier nicht: ' + ghost.err, true) : toolHint(); return drawPlan(); }
+    if (tool !== 'sel') drawPlan(); else svg.style.cursor = ownAt(p) || wallAt(p) ? 'move' : 'default';
+  });
+  const endDrag = () => { if (drag && drag.moved && drag.before) { undo.push(drag.before); redo = []; } drag = null; draw(); };
+  svg.addEventListener('pointerup', e => { if (drag && drag.draw && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6) finish(draft, snapPt(raw(e))); endDrag(); });
+  svg.addEventListener('pointercancel', endDrag);
+  svg.addEventListener('contextmenu', e => e.preventDefault());
+  svg.addEventListener('wheel', e => { e.preventDefault(); const p = raw(e), k = Math.min(1, Math.max(.008, cam.k * Math.exp(-e.deltaY * .0013))); cam = { k, x: p.x - (p.x - cam.x) * cam.k / k, y: p.y - (p.y - cam.y) * cam.k / k }; drawPlan(); }, { passive: false });
+  svg.addEventListener('dblclick', e => { if (tool === 'sel' && !wallAt(raw(e))) { fit(); drawPlan(); } });
+
+  /* ---------- 3D: Öffnungen direkt an der Wand setzen und ziehen ---------- */
+  const along = h => h.wall.o === 'h' ? h.x : h.y;
+  const sillAt = z => Math.max(2 * model.rules.t, Math.round((z - defs.window.h / 2) / 50) * 50);
+  const hitOp = h => h && opAt(h.wall, h) && [opAt(h.wall, h)].find(o => { const s = o.kind === 'door' ? 0 : o.sill; return h.z >= s && h.z <= s + o.h; });
+  const d3 = {
+    count(n) { $('count').innerHTML = `<b>${num(n)}</b>von ${num(D.pieces.length)} Hölzern`; },
+    grab(h) { if (tool !== 'sel') return false; const o = hitOp(h); if (!o) return false; sel = { op: o.id }; picked = null; drag = { op: o, off: along(h) - E.opPos(o), offz: h.z - o.sill, before: JSON.stringify(model) }; panel(); draw3(); return true; },
+    drag(h) { if (!drag || !drag.op) return; const o = selOp(), w = D.walls.find(q => q.key === h.wall.key); if (o && w) dragOp(o, w, along(h) - (w.o === drag.op.o ? drag.off : 0), Math.round((h.z - drag.offz) / 50) * 50); },
+    drop: endDrag,
+    hover(h) { if (tool === 'window' || tool === 'door') { const g = h && makeGhost(h.wall, along(h), sillAt(h.z)); if (!hintT) g && g.err ? hint('Geht hier nicht: ' + g.err, true) : toolHint(); } },
+    click(h, piece) {
+      if (tool === 'window' || tool === 'door') { putOpening(h && makeGhost(h.wall, along(h), sillAt(h.z))); return; }
+      if (piece && piece.own) { sel = { own: piece.own }; picked = null; return draw(); }
+      if (hitOp(h)) return; picked = piece; const w = h && D.walls.find(q => q.key === h.wall.key); sel = w && (!piece || !piece.roof) ? { wall: w.key } : null; if (w) wallKey = w.key; draw();
+    }
+  };
+  function draw3() { if (!View3D.active) return; const show = p => $('showroof').checked || !p.roof || !!p.own || p.role === 'Mittelpfette'; View3D.update(D, { show, slab: model.rules.slab, height: model.rules.height, sel: sel && (sel.op || sel.own), selWall: sel && sel.wall }); d3.count(D.pieces.filter(show).length); }
+  $('play').onclick = () => View3D.play(); $('home').onclick = () => View3D.home(); $('showroof').onchange = draw3;
+
+  /* ---------- Wandplan ---------- */
+  const TONE = { Schwelle: '#d6a567', Rähm: '#d6a567', Sturz: '#c98f4a', Querriegel: '#f0d6ae', Kurzstiel: '#ecca9a', Brüstungsriegel: '#dcae74', Sturzstiel: '#e0b67d' };
+  function elevation(w) {
+    const H = model.rules.height, L = w.len, fs = Math.max(78, Math.min(150, L / 72)), y = z => H - z, pad = fs * 5.5, W = Math.max(L, 3000);
+    const line = (a, b, c, d, col = INK, sw = fs / 14) => `<path d="M${a} ${b}L${c} ${d}" stroke="${col}" stroke-width="${sw}" fill="none"/>`;
+    const t = (x, yy, s, o = {}) => `<text x="${x}" y="${yy}" font-size="${(o.f || 1) * fs}" fill="${o.fill || INK}" text-anchor="${o.a || 'middle'}" ${o.rot ? `transform="rotate(-90 ${x} ${yy})"` : ''} ${o.halo ? 'stroke="#fff" stroke-width="' + fs / 3 + '" paint-order="stroke"' : ''}>${s}</text>`;
+    const tick = (a, b) => line(a - fs / 3, b + fs / 3, a + fs / 3, b - fs / 3);
+    let s = '';
+    for (const p of w.pieces) if (!p.d0) s += `<rect x="${p.s0}" y="${y(p.z1)}" width="${p.s1 - p.s0}" height="${p.z1 - p.z0}" fill="${TONE[p.role] || '#e8c08a'}" stroke="${INK}" stroke-width="${fs / 16}"/>`;
+    for (const o of w.good) {
+      const a = E.opPos(o) - w.a0 - o.w / 2, b = o.kind === 'door' ? 0 : o.sill, m = a + o.w / 2;
+      s += line(a, y(b), a + o.w, y(b + o.h), '#aaa', fs / 22) + line(a, y(b + o.h), a + o.w, y(b), '#aaa', fs / 22);
+      s += t(m, y(b + o.h / 2) - fs * .2, `${o.kind === 'door' ? 'Tür' : 'Fenster'} ${mm(o.w)} × ${mm(o.h)}`, { halo: 1, f: Math.min(1, o.w / fs / 11) }) + (b ? t(m, y(b + o.h / 2) + fs, 'Brüstung ' + mm(b), { halo: 1, f: Math.min(1, o.w / fs / 11) }) : '');
+    }
+    // Positionsnummern wie in der Zuschnittliste
+    const seen = [];
+    for (const p of w.pieces) {
+      if (p.d0) continue; const x = (p.s0 + p.s1) / 2, vert = /stiel/i.test(p.role), z = p.role === 'Kurzstiel' || !vert ? (p.z0 + p.z1) / 2 : p.role === 'Sturzstiel' ? p.z0 + (p.z1 - p.z0) * .22 : p.z0 + (p.z1 - p.z0) * .32;
+      if (!vert && p.len < fs * 1.6) continue; const yy = y(z) + fs * .28;
+      if (seen.some(q => Math.abs(q[0] - x) < fs * 1.15 && Math.abs(q[1] - yy) < fs * .9)) continue; seen.push([x, yy]); s += t(x, yy, p.pos, { f: .8, halo: 1 });
+    }
+    // Laufende Maße der durchgehenden Stiele ab linkem Wandende (linke Kante)
+    const st = [...new Set(w.pieces.filter(p => p.role === 'Stiel').map(p => Math.round(p.s0 * 10) / 10))].sort((a, b) => a - b), y1 = H + fs * .5; let lastx = -1e9;
+    for (const a of st) { s += line(a, y1, a, y1 + fs * .6); const lx = Math.max(a, lastx + fs * .95); s += line(a, y1 + fs * .6, lx, y1 + fs * 1.1) + t(lx + fs * .3, y1 + fs * 1.3, mm(a), { rot: 1, a: 'end', f: .85 }); lastx = lx; }
+    const y2 = H + fs * 6; s += line(0, y2, L, y2) + tick(0, y2) + tick(L, y2) + t(L / 2, y2 - fs * .35, mm(L), { halo: 1 });
+    let y3 = y2 + fs * 1.5; if (w.good.length) {
+      const c = [0]; for (const o of [...w.good].sort((p, q) => E.opPos(p) - E.opPos(q))) c.push(E.opPos(o) - w.a0 - o.w / 2, E.opPos(o) - w.a0 + o.w / 2); c.push(L);
+      s += line(0, y3, L, y3) + c.map(v => tick(v, y3)).join('') + c.slice(1).map((v, i) => t((v + c[i]) / 2, y3 - fs * .35, mm(v - c[i]), { halo: 1, f: .9 })).join('');
+    } else y3 = y2;
+    const x = -fs * 2; s += line(x, 0, x, H) + tick(x, 0) + tick(x, H) + t(x - fs * .4, H / 2, mm(H), { rot: 1, halo: 1 });
+    return `<svg class="elev" xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-fs} ${W + pad + fs * 2} ${y3 + fs * 2}" font-family="Bahnschrift,'DIN Alternate','Segoe UI',sans-serif" role="img" aria-label="Wandplan ${w.id}">${s}</svg>`;
+  }
+  const wallHead = w => `${w.id}: ${w.cls === 'ext' ? 'Außenwand' : 'Innenwand'}, ${mm(w.len)} × ${mm(model.rules.height)} mm, Tiefe ${mm(w.depth)} mm`;
+  const look = w => w.o === 'h' ? 'Blick von Süden (im Grundriss unten), links ist Westen.' : 'Blick von Westen (im Grundriss links), links ist Norden.';
+  function wallTable(w) {
+    const m = new Map(); for (const p of w.pieces) { const e = m.get(p.pos) || { p, n: 0 }; e.n++; m.set(p.pos, e); }
+    return table(['Pos.', 'Bauteil', '>Querschnitt', '>Länge mm', '>Stück'], [...m.values()].sort((a, b) => a.p.pos - b.p.pos).map(({ p, n }) => [p.pos, p.role, E.secKey(p.sec).replace(/\./g, ','), mm(p.len), n]));
+  }
+  const table = (h, rows) => `<div class="x"><table><thead><tr>${h.map(c => `<th${c[0] === '>' ? ' class="r"' : ''}>${c.replace('>', '')}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${h[i][0] === '>' ? ' class="r"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  function drawWalls() {
+    if (!D.walls.length) { $('v-wand').innerHTML = '<div class="sheet"><h2>Noch keine Wände</h2><p>Zeichne im Grundriss einen Raum, dann entstehen hier die Wandpläne.</p></div>'; return; }
+    const w = D.walls.find(q => q.key === wallKey) || D.walls[0]; wallKey = w.key;
+    $('v-wand').innerHTML = `<div class="sheet"><div class="wallnav">${D.walls.map(q => `<button data-wall="${q.key}" aria-pressed="${q === w}">${q.id}</button>`).join('')}</div><h2>${wallHead(w)}</h2><p>${look(w)} Die Nummern verweisen auf die Zuschnittliste, die Maße unter den Stielen laufen ab dem linken Wandende bis zur linken Stielkante.</p>${NOTE}${elevation(w)}<h3>Hölzer dieser Wand</h3>${wallTable(w)}</div>`;
+  }
+
+  /* ---------- Material ---------- */
+  const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten und Dach sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
+  const sec = s => s.replace(/\./g, ',');
+  function materialHTML() {
+    const b = D.buy, q = D.q, R = model.rules;
+    return `<h2>Material für ${esc(model.name)}</h2>
+    <div class="figs"><div><b>${num(D.pieces.length)}</b>Hölzer</div><div><b>${num(b.net / 1000, 1)} m</b>Zuschnitt</div><div><b>${num(b.bought / 1000, 1)} m</b>Einkauf</div><div><b>${num(b.vol, 2)} m³</b>Holz</div><div><b>${b.bought ? num(b.waste / b.bought * 100, 1) : 0} %</b>Verschnitt</div>${R.price ? `<div><b>${num(b.vol * R.price)} €</b>Holz bei ${num(R.price)} €/m³</div>` : ''}</div>
+    ${NOTE}
+    ${D.issues.map(i => `<div class="issue${i.soft ? ' soft' : ''}">${esc(i.text)}</div>`).join('')}
+    <h3>Einkauf Holz</h3>${table(['Querschnitt mm', '>Lagerlänge mm', '>Stangen', '>Summe m', '>m³'], b.list.map(l => [sec(l.sec), mm(l.stock), l.n, num(l.n * l.stock / 1000, 1), num(l.vol, 3)]))}
+    <h3>Platten, Dämmung, Bodenplatte</h3>${table(['Material', '>Fläche / Menge', '>Bedarf'], [
+      ['Beplankung außen, nur Außenwände', num(q.extNet, 1) + ' m²', `${q.panels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`], ['Beplankung innen, Innenwände beidseitig', num(q.lining, 1) + ' m²', `${q.liningPanels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`],
+      ['Gefachdämmung Außenwände, ' + mm(R.extDepth) + ' mm', num(q.insul, 1) + ' m²', num(q.insul * R.extDepth / 1000, 2) + ' m³'], ['Bodenplatte, ' + mm(R.slab) + ' mm', num(q.slabArea, 1) + ' m²', num(q.slabVol, 2) + ' m³ Beton']])}
+    <p class="note">Platten nach Fläche mit ${mm(R.sheetWaste)} % Zuschlag, ohne Plattenaufteilung. Längen von Sparren und Schiftern gelten über alles, einschließlich Schrägschnitt. Dach und Decke sind bei Platten und Dämmung nicht enthalten.</p>
+    <h3>Zuschnittliste</h3>${table(['Pos.', 'Bauteil', '>Querschnitt', '>Länge mm', '>Stück', 'Wände'], D.cuts.map(c => [c.pos, c.role, sec(c.sec), mm(c.len), c.n, c.walls.join(', ')]))}
+    <h3>Sägeplan</h3><p class="note">Jede Zeile ist eine Stange. Die Nummern sind Positionen aus der Zuschnittliste, schraffiert ist der Rest. Sägeschnitt ${mm(R.kerf)} mm.</p>
+    <div class="x"><div class="saw">${b.plans.map(p => `<span>${p.n} × ${sec(p.sec)}, ${mm(p.stock)}</span><div class="bar">${p.cuts.map(c => `<i style="width:${c.len / p.stock * 100}%" title="Pos. ${c.pos}: ${mm(c.len)} mm">${c.pos}</i>`).join('')}</div><span class="r">Rest ${mm(Math.round(p.waste))}</span>`).join('')}</div></div>`;
+  }
+  function drawMat() { $('v-mat').innerHTML = `<div class="sheet"><div class="row" style="margin:0 0 16px"><button data-csv="cut">Zuschnittliste als CSV</button><button data-csv="buy">Einkaufsliste als CSV</button></div>${materialHTML()}</div>`; }
+
+  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+  const fname = s => (model.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'Projekt') + s;
+  function csv(kind) {
+    const c = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : '"' + String(v).replace(/"/g, '""') + '"', R = model.rules, q = D.q;
+    const rows = kind === 'cut' ? [['Pos', 'Bauteil', 'Querschnitt mm', 'Länge mm', 'Stück', 'Wände'], ...D.cuts.map(g => [g.pos, g.role, sec(g.sec), g.len, g.n, g.walls.join(' ')])]
+      : [['Artikel', 'Abmessung mm', 'Menge', 'Einheit'], ...D.buy.list.map(l => ['Bauholz ' + sec(l.sec), sec(l.sec) + '×' + mm(l.stock).replace(/\./g, ''), l.n, 'Stück']),
+        ['Platte außen', `${R.panelW}×${R.panelH}`, q.panels, 'Stück'], ['Platte innen', `${R.panelW}×${R.panelH}`, q.liningPanels, 'Stück'], ['Gefachdämmung', String(R.extDepth), Math.round(q.insul * 10) / 10, 'm²'], ['Beton Bodenplatte', String(R.slab), Math.round(q.slabVol * 100) / 100, 'm³']];
+    rows.push(['Hinweis: Keine statische Berechnung. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.']);
+    download(fname(kind === 'cut' ? ' Zuschnitt.csv' : ' Einkauf.csv'), '\ufeff' + rows.map(r => r.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  }
+  function buildPrint() {
+    const f = D.foot || [0, 0, 1000, 1000], W = 1100, H = 640, k = Math.min((W - 170) / (f[2] - f[0]), (H - 130) / (f[3] - f[1])), c = { k, x: f[0] - 60 / k, y: f[1] - 50 / k };
+    const date = new Date().toLocaleDateString('de-DE');
+    $('printout').innerHTML = `<div class="page sheet"><h2>${esc(model.name)}: Grundriss</h2><p>${date}. Maße in mm, außen über Ständerwerk.</p>${NOTE}<svg viewBox="0 0 ${W} ${H}">${planMarkup(c, W, H, false)}</svg></div>`
+      + D.walls.map(w => `<div class="page sheet"><h2>${wallHead(w)}</h2><p>${esc(model.name)}, ${date}. ${look(w)}</p>${NOTE}${elevation(w)}${wallTable(w)}</div>`).join('') + `<div class="page sheet">${materialHTML()}</div>`;
+  }
+
+  /* ---------- Seitenleiste ---------- */
+  const field = (k, label, v, unit = 'mm') => `<label class="f"><span>${label} <small>${unit}</small></span><input data-k="${k}" id="f-${k}" inputmode="decimal" value="${String(v).replace('.', ',')}"></label>`;
+  const check = (k, label, v) => `<label class="f"><span>${label}</span><input type="checkbox" data-k="${k}" id="f-${k}" ${v ? 'checked' : ''}></label>`;
+  const choice = (k, label, v, o) => `<label class="f wide"><span>${label}</span><select data-k="${k}" id="f-${k}">${Object.entries(o).map(([a, b]) => `<option value="${a}" ${a === v ? 'selected' : ''}>${b}</option>`).join('')}</select></label>`;
+  let goal = 1;
+  function cutBox() {
+    const R = model.rules, cut = R.cut, unit = c => c === 1 ? 'volle Millimeter' : `volle ${c} mm`, r = report;
+    let s = `<p>${D.odd ? `<b>${num(D.odd)}</b> von ${num(D.pieces.length)} Hölzern haben ${cut > 1 ? `keine Länge auf ${unit(cut)}` : 'eine Länge mit Nachkommastelle'}.` : `Alle ${num(D.pieces.length)} Hölzer haben Längen auf ${unit(cut || 1)}.`}</p>`
+      + `<label class="f wide"><span>Längen möglichst auf</span><select id="goal">${[1, 5, 10].map(c => `<option value="${c}" ${c === goal ? 'selected' : ''}>${unit(c)}</option>`).join('')}</select></label>`
+      + `<div class="row"><button data-do="opt" class="main">Optimieren</button>${cut ? '<button data-do="nocut">Glätten ausschalten</button>' : ''}</div>`;
+    if (r) s += `<div class="done"><b>${num(r.before)} → ${num(r.after)}</b> Hölzer nicht auf ${unit(r.step)}<br>${r.changes.length ? 'Geändert:<ul>' + r.changes.map(c => `<li>${esc(c)}</li>`).join('') + '</ul>' : 'Dafür rückten nur Stiele und Stöße innerhalb der Wände.'}${r.left.length ? `<p>Übrig bleiben einzelne: ${r.left.join(', ')}. Dort widersprechen sich die Maße, meist wegen krummer Holzquerschnitte.</p>` : ''}</div>`;
+    else if (cut) s += `<p>Glätten ist aktiv (${unit(cut)}): Stiele, Stöße und Dachüberstand rücken dafür minimal. Nach größeren Änderungen einfach erneut optimieren. Ausschalten löst nur das Glätten, bereits angepasste Wände und Öffnungen setzt Strg+Z zurück.</p>`;
+    return s;
+  }
+  function optimize() {
+    const r = E.optimize(model, goal); set(r.model); report = r; panel();
+  }
+  function ownPanel(o) {
+    const btn = '<div class="row"><button data-do="del" class="del">Löschen</button></div>', r1 = v => Math.round(v * 10) / 10;
+    if (isBeam(o)) {
+      const b = D.beams.find(q => q.id === o.id), h = b.o === 'h';
+      return `<h2>Pfette ${b.name}</h2>` + field('own.c', `Lage der Achse (${h ? 'y' : 'x'})`, h ? o.y1 : o.x1) + field('own.a', `Anfang (${h ? 'x' : 'y'})`, h ? o.x1 : o.y1) + field('own.e', `Ende (${h ? 'x' : 'y'})`, h ? o.x2 : o.y2) + field('own.w', 'Breite', o.w) + field('own.h', 'Höhe', o.h)
+        + `<p>${b.pieces.length ? `Unterkante ${mm(r1(b.z))} mm, Oberkante ${mm(r1(b.top))} mm über der Bodenplatte. ${b.pieces.length > 1 ? `${b.pieces.length} Teile: ` : 'Holzlänge: '}${b.pieces.map(p => mm(p.len)).join(' + ')} mm.` : 'Entfällt, siehe Hinweise.'} Enden in einer Außenwand laufen bis zur Außenkante.</p>` + btn;
+    }
+    const p = D.posts.find(q => q.id === o.id);
+    return `<h2>Pfosten ${p.name}</h2>` + field('own.x', 'Lage x (Mitte)', o.x) + field('own.y', 'Lage y (Mitte)', o.y) + field('own.w', 'Breite (x)', o.w) + field('own.d', 'Tiefe (y)', o.d)
+      + `<p>${p.box ? `${mm(p.len)} mm lang, steht auf ${p.on ? 'Wand ' + p.on : 'der Bodenplatte'} und reicht bis ${p.bar ? 'unter die ' + (p.bar.b ? 'Pfette ' + p.bar.b.name : p.bar.role + ' (automatisch)') : 'zur Wandhöhe'}.${p.on ? ' Darunter steht ein Stiel in der Wand, außer über Öffnungen.' : ''}` : p.stud ? 'Keine Pfette darüber: Hier steht nur ein zusätzlicher Stiel in der Wand.' : 'Entfällt, siehe Hinweise.'}</p>` + btn;
+  }
+  function panel() {
+    const R = model.rules, o = selOp(), w = selWall(); let s = '';
+    if (picked) s += `<h2>${picked.role}</h2><p>Pos. ${picked.pos}, ${sec(E.secKey(picked.sec))} mm, ${mm(picked.len)} mm lang, ${picked.wall === 'Dach' ? 'Dach' : picked.wall === 'Innen' ? 'im Raum' : 'Wand ' + picked.wall}</p>`;
+    if (o) {
+      const q = E.findWall(D.walls, o);
+      s += `<h2>${o.kind === 'door' ? 'Tür' : 'Fenster'}${q ? ' in ' + q.id : ''}</h2>` + field('op.w', 'Breite', o.w) + field('op.h', 'Höhe', o.h) + (o.kind === 'door' ? '' : field('op.sill', 'Brüstung', o.sill)) + (q ? field('op.pos', 'Abstand vom Wandanfang', Math.round((E.opPos(o) - o.w / 2 - q.a0) * 10) / 10) : '')
+        + `<p>Alle Maße sind Rohbauöffnungen. Sturz: ${mm(E.headerH(o.w, R))} mm hoch.</p>${o.kind === 'door' && q ? `<p>Öffnet nach ${(q.o === 'h' ? ['Norden (im Plan oben)', 'Süden (im Plan unten)'] : ['Westen (im Plan links)', 'Osten (im Plan rechts)'])[o.side ? 1 : 0]}, DIN ${E.doorLeaf(q, o).din}.</p><div class="row"><button data-do="side" title="Leertaste">Andere Raumseite</button><button data-do="hinge" title="Umschalt + Leertaste">Anschlag wechseln</button></div>` : ''}<div class="row"><button data-do="copy">Kopieren</button><button data-do="del" class="del">Löschen</button></div>`;
+    } else if (w) {
+      s += `<h2>Wand ${w.id}</h2><p>${w.cls === 'ext' ? 'Außenwand' : 'Innenwand'}, ${mm(w.len)} mm lang, ${mm(w.depth)} mm tief, ${w.pieces.length} Hölzer</p>` + field('wall.c', w.o === 'h' ? 'Lage der Achse (y)' : 'Lage der Achse (x)', w.c)
+        + `<div class="row"><button data-do="wallplan">Wandplan</button><button data-do="del" class="del">Löschen</button></div>`;
+    } else if (selOwn()) s += ownPanel(selOwn());
+    else if (tool === 'beam') { const z = beamSize(); s += '<h2>Neue Pfette</h2>' + field('beam.w', 'Breite', z.w) + field('beam.h', 'Höhe', z.h) + '<p>Parallel zur Traufe zeichnen. Die Oberkante legt sich von selbst unter die Sparren. Läuft sie unter allen Sparren einer Dachseite durch, stoßen zu lange Sparren auf ihr.</p>'; }
+    else if (tool === 'post') { const z = postSize(); s += '<h2>Neuer Pfosten</h2>' + field('post.w', 'Breite (x)', z.w) + field('post.d', 'Tiefe (y)', z.d) + '<p>Auf eine Pfette klicken, auch auf eine gestrichelte. Die Länge ergibt sich von selbst.</p>'; }
+    else if ((tool === 'window' || tool === 'door')) {
+      const d = defs[tool]; s += `<h2>${tool === 'door' ? 'Neue Tür' : 'Neues Fenster'}</h2>` + field('def.w', 'Breite', d.w) + field('def.h', 'Höhe', d.h) + (tool === 'door' ? '' : field('def.sill', 'Brüstung', d.sill));
+    }
+    if (D.issues.length) s += (s ? '<h3>Hinweise</h3>' : '<h2>Hinweise</h2>') + D.issues.map(i => `<div class="issue${i.soft ? ' soft' : ''}">${esc(i.text)}${i.stock ? `<div class="row"><button data-do="stock" data-len="${i.stock}">Lagerlänge ${mm(i.stock)} ergänzen</button></div>` : ''}</div>`).join('');
+    s += (s ? '<h3>Dach</h3>' : '<h2>Dach</h2>') + choice('roofType', 'Dachform', R.roofType, E.ROOFS)
+      + (R.roofType === 'none' ? '' : (R.roofType === 'sattel' ? choice('ridgeDir', 'Firstrichtung', R.ridgeDir, { auto: 'Längs zum Haus', x: 'West nach Ost', y: 'Nord nach Süd' }) : '') + (R.roofType === 'pult' ? choice('eave', 'Tiefe Seite', R.eave, { S: 'Süden (im Plan unten)', N: 'Norden (im Plan oben)', W: 'Westen (im Plan links)', O: 'Osten (im Plan rechts)' }) : '')
+        + (R.roofType === 'flach' ? '' : field('pitch', 'Neigung', R.pitch, 'Grad')) + field('overhang', 'Überstand', R.overhang) + field('roofCC', 'Sparrenabstand', R.roofCC) + field('rafterH', 'Sparrenhöhe', R.rafterH)
+        + (D.roofInfo ? `<p>Oberkante Dachholz ${mm(Math.round(D.roofInfo.ridge))} mm über der Bodenplatte${Math.abs(D.roofInfo.overhang - R.overhang) > .05 ? `. Überstand für glatte Sparrenlängen: ${mm(Math.round(D.roofInfo.overhang * 10) / 10)} mm` : ''}.</p>` : ''));
+    s += (s ? '<h3>' : '<h2>') + 'Zuschnitt vereinfachen' + (s ? '</h3>' : '</h2>') + cutBox();
+    s += `${s ? '<h3>' : '<h2>'}Regeln${s ? '</h3>' : '</h2>'}<label class="f wide"><span>Vorgabe</span><select id="preset">${Object.entries(E.PRESETS).map(([k, p]) => `<option value="${k}" ${k === R.preset ? 'selected' : ''}>${p.name}</option>`).join('')}</select></label><p>Übliche Startwerte, kein Nachweis nach Norm. Alles lässt sich anpassen.</p>`
+      + field('height', 'Wandhöhe', R.height) + field('cc', 'Stielabstand', R.cc) + field('t', 'Holzdicke', R.t) + field('extDepth', 'Tiefe Außenwand', R.extDepth) + field('intDepth', 'Tiefe Innenwand', R.intDepth) + field('topPlates', 'Rähmlagen', R.topPlates, 'Stück') + check('blocking', 'Querriegel', R.blocking)
+      + '<h3>Sturzhöhe nach Öffnungsbreite</h3>' + field('h1', 'bis 1.200', R.h1) + field('h2', 'bis 1.800', R.h2) + field('h3', 'bis 2.400', R.h3) + field('h4', 'darüber', R.h4)
+      + '<h3>Einkauf</h3>' + `<label class="f wide"><span>Lagerlängen <small>mm, mit Semikolon getrennt</small></span><input data-k="stock" id="f-stock" value="${R.stock.map(v => String(v).replace('.', ',')).join('; ')}"></label>` + field('kerf', 'Sägeschnitt', R.kerf) + field('panelW', 'Plattenbreite', R.panelW) + field('panelH', 'Plattenlänge', R.panelH) + field('sheetWaste', 'Plattenzuschlag', R.sheetWaste, '%') + field('slab', 'Bodenplatte', R.slab) + field('price', 'Holzpreis', R.price, '€/m³');
+    $('panel').innerHTML = s;
+  }
+  const LIM = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
+  const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
+  $('panel').addEventListener('change', e => {
+    const el = e.target; if (el.id === 'preset') return set({ ...model, rules: { ...E.PRESETS[el.value], preset: el.value, price: model.rules.price, cut: model.rules.cut, roofType: model.rules.roofType, ridgeDir: model.rules.ridgeDir, eave: model.rules.eave, pitch: model.rules.pitch } });
+    if (el.id === 'goal') { goal = +el.value; return; }
+    const k = el.dataset.k; if (!k) return; const bad = t => { flash(t); panel(); };
+    if (el.tagName === 'SELECT') {
+      const rules = { ...model.rules, [k]: el.value };   // Pultdächer sind flach, eine Satteldachneigung wäre dort ein Turm
+      if (k === 'roofType' && el.value === 'pult' && rules.pitch > 20) rules.pitch = 10;
+      if (k === 'roofType' && /sattel|walm/.test(el.value) && rules.pitch < 15) rules.pitch = E.PRESETS[rules.preset].pitch;
+      return set({ ...model, rules });
+    }
+    if (el.type === 'checkbox') return set({ ...model, rules: { ...model.rules, [k]: el.checked } });
+    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < 500 || v > 20000)) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
+    const v = parse(el.value); if (!Number.isFinite(v)) return bad('Bitte eine Zahl eingeben');
+    if (/^(beam|post)\./.test(k)) { if (v < 20 || v > 600) return bad('Erlaubt sind 20 bis 600'); const [a, f] = k.split('.'); defs[a] = { ...(a === 'beam' ? beamSize() : postSize()), [f]: v }; return; }
+    if (k.startsWith('own.')) {
+      const o = selOwn(), f = k.slice(4), n = { ...o }; if (!o) return;
+      if (/^[whd]$/.test(f)) { if (v < 20 || v > 600) return bad('Erlaubt sind 20 bis 600'); n[f] = v; }
+      else if (Math.abs(v) > 1e5) return bad('Das liegt zu weit außerhalb');
+      else if (!isBeam(o)) n[f] = v;
+      else { const h = o.y1 === o.y2, [q, c] = h ? ['x', 'y'] : ['y', 'x']; if (f === 'c') n[c + 1] = n[c + 2] = v; else n[q + (f === 'a' ? 1 : 2)] = v; if (n[q + 2] - n[q + 1] < 300) return bad('Mindestens 300 mm lang'); }
+      return set(putOwn(n));
+    }
+    if (k.startsWith('def.')) { defs[tool][k.slice(4)] = v; return; }
+    if (k.startsWith('op.')) {
+      const o = selOp(), w = E.findWall(D.walls, o), f = k.slice(3); let n = f === 'pos' ? place(w, o, w.a0 + v + o.w / 2) : { ...o, [f]: v };
+      const err = w && E.checkOpening(w, n, w.ops, model.rules); if (err) return bad('Geht nicht: ' + err); return set({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) });
+    }
+    if (k === 'wall.c') { const w = selWall(), m = E.moveLine(model, w.o, w.c, w.n0, w.n1, v); delete m.movedTo; sel = null; return set(m); }
+    const l = LIM[k]; if (!l || v < l[0] || v > l[1]) return bad(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])}`);
+    set({ ...model, rules: { ...model.rules, [k]: k === 'topPlates' ? Math.round(v) : v } });
+  });
+  function del() {
+    const o = selOp(), w = selWall(), t = selOwn(); sel = picked = null;
+    if (t) set({ ...model, beams: (model.beams || []).filter(q => q.id !== t.id), posts: (model.posts || []).filter(q => q.id !== t.id) });
+    else if (o) set({ ...model, ops: model.ops.filter(q => q.id !== o.id) });
+    else if (w) { const ids = new Set(w.ops.map(q => q.id)); set({ ...model, segs: E.removeSpan(model.segs, w.o, w.c, w.n0, w.n1), ops: model.ops.filter(q => !ids.has(q.id)) }); }
+  }
+  function flip(k) {   // k: side = Raumseite, hinge = Bandseite; gilt auch für die nächste neue Tür
+    const o = selOp(); if (!o || o.kind !== 'door') return;
+    const v = o[k] ? 0 : 1; defs.door.side = k === 'side' ? v : o.side || 0; defs.door.hinge = k === 'hinge' ? v : o.hinge || 0;
+    set({ ...model, ops: model.ops.map(q => q.id === o.id ? { ...q, [k]: v } : q) });
+  }
+  function copyOp() {
+    const o = selOp(), w = o && E.findWall(D.walls, o); if (!w) return;
+    for (let d = o.w; d < w.len; d += 50) for (const s of [1, -1]) { const n = { ...place(w, o, E.opPos(o) + s * d), id: newId() }; if (!E.checkOpening(w, n, w.ops, model.rules)) { sel = { op: n.id }; return set({ ...model, ops: [...model.ops, n] }); } }
+    flash('In dieser Wand ist kein Platz mehr');
+  }
+  $('panel').addEventListener('click', e => { const a = e.target.dataset.do; if (a === 'opt') optimize(); if (a === 'side' || a === 'hinge') flip(a); if (a === 'nocut') set({ ...model, rules: { ...model.rules, cut: 0 } }); if (a === 'stock') set({ ...model, rules: { ...model.rules, stock: [...new Set([...model.rules.stock, +e.target.dataset.len])].sort((p, q) => p - q) } }); if (a === 'del') del(); if (a === 'copy') copyOp(); if (a === 'wallplan') setView('wand'); });
+
+  /* ---------- Rahmen ---------- */
+  function draw() {
+    document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
+    for (const v of ['plan', 'drei', 'wand', 'mat']) $('v-' + v).classList.toggle('on', v === view);
+    $('tools').hidden = view === 'wand' || view === 'mat';
+    document.querySelectorAll('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
+    $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
+    if (document.activeElement !== $('name')) $('name').value = model.name;
+    panel(); toolHint();
+    if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
+    const op = k => model.ops.filter(o => o.kind === k).length;
+    $('status').innerHTML = `<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+    if (d.view) setView(d.view); if (d.tool) setTool(d.tool); if (d.csv) csv(d.csv); if (d.wall) { wallKey = d.wall; drawWalls(); }
+  });
+  $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
+  $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
+  $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
+  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set({ name: 'Neues Projekt', rules: model.rules, segs: [], ops: [], beams: [], posts: [] }); setView('plan'); fit(); setTool('room'); };
+  $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
+  $('open').onclick = () => $('file').click();
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const m = E.sanitize(JSON.parse(await f.text())); sel = picked = null; View3D.reframe(); set(m); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('print').onclick = () => window.print();
+  addEventListener('beforeprint', buildPrint);
+  addEventListener('keydown', e => {
+    if ($('warndlg').open) return;
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); e.shiftKey ? travel(redo, undo) : travel(undo, redo); } if (k === 'y') { e.preventDefault(); travel(redo, undo); } if (k === 's') { e.preventDefault(); $('save').click(); } return; }
+    if (view === 'wand' || view === 'mat') return;
+    if (k === 'escape') { if (draft || meas) { draft = meas = null; draw(); } else { sel = picked = null; setTool('sel'); } }
+    if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); flip(e.shiftKey ? 'hinge' : 'side'); }
+    if (k === 'delete' || k === 'backspace') del();
+    const t = TOOLS.find(q => q[2].toLowerCase() === k); if (t) setTool(t[0]);
+  });
+  new ResizeObserver(() => { if (view === 'plan' && svg.clientWidth) { if (!undo.length && !drag) fit(); drawPlan(); } }).observe(svg);
+
+  // Statik-Hinweis: Leiste immer, großes Fenster beim ersten Start in diesem Browser
+  const SEEN = 'staenderwerk.hinweis', dlg = $('warndlg'); $('warnmore').onclick = () => dlg.showModal();
+  dlg.addEventListener('close', () => { try { localStorage.setItem(SEEN, '1'); } catch (e) { /* dann beim nächsten Mal wieder */ } });
+  dlg.addEventListener('cancel', e => e.preventDefault());
+  let seen = false; try { seen = !!localStorage.getItem(SEEN); } catch (e) { /* Hinweis zeigen */ }
+  if (!seen) dlg.showModal();
+
+  let saved = null; try { saved = E.sanitize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { /* erster Start */ }
+  model = saved || E.example(); D = E.derive(model); draw();
+})();

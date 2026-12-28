@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ständerwerk</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 14 16 3l14 11v3L16 6.500 2 17zM4 18h24v3H4zM4 27h24v3H4zM5 21h3v6H5zM14.500 21h3v6h-3zM24 21h3v6h-3z"/></svg>
+    <h1>Ständerwerk</h1>
+    <input id="name" aria-label="Projektname" maxlength="80" spellcheck="false">
+    <nav id="views" aria-label="Ansicht">
+      <button data-view="plan">Grundriss</button><button data-view="drei">3D</button><button data-view="wand">Wandpläne</button><button data-view="mat">Material</button>
+    </nav>
+    <div class="acts">
+      <button id="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -3)"/></svg></button>
+      <button id="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen"><svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -3)"/></svg></button>
+      <button id="new">Neu</button>
+      <button id="open">Öffnen</button>
+      <button id="save">Speichern</button>
+      <button id="print" class="main">Drucken / PDF</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <p id="warn"><b>Keine Statik!</b> Dieses Tool enthält keine statischen Berechnungen. Alles muss vor dem Bauen von einer Fachperson geprüft werden. <button id="warnmore">Mehr dazu</button></p>
+
+  <main>
+    <div id="stage">
+      <div id="tools" role="toolbar" aria-label="Werkzeuge"></div>
+      <section id="v-plan"><svg id="plan" tabindex="0" aria-label="Grundriss"></svg></section>
+      <section id="v-drei"><div id="three"></div>
+        <div id="d3bar"><button id="play">Aufbau abspielen</button><label><input type="checkbox" id="showroof" checked> Dach zeigen</label><button id="home">Ansicht zurücksetzen</button></div>
+        <div id="count" aria-live="off"></div></section>
+      <section id="v-wand" class="scroll"></section>
+      <section id="v-mat" class="scroll"></section>
+      <div id="hint" role="status"></div>
+    </div>
+    <aside id="panel"></aside>
+  </main>
+  <footer id="status"></footer>
+</div>
+<dialog id="warndlg" aria-labelledby="warnh">
+  <h2 id="warnh">Achtung: keine Statik!</h2>
+  <p><b>Dieses Tool enthält keinerlei statische Berechnungen.</b> Holzquerschnitte, Abstände, Stürze, Pfetten, Pfosten und das ganze Dach sind nur Annahmen für die Planung.</p>
+  <p><b>Alle Angaben müssen vor dem Einkauf und vor dem Bauen geprüft werden</b>, durch eine Statikerin, einen Statiker oder einen Zimmereibetrieb. Das gilt auch, wenn das Tool keinen Fehler meldet.</p>
+  <p>Ebenfalls nicht geprüft: Schnee- und Windlasten, Aussteifung, Verankerung, Fundament, Brandschutz, Wärme- und Feuchteschutz und ob du eine Baugenehmigung brauchst.</p>
+  <form method="dialog"><button class="main" autofocus>Verstanden, ich lasse alles prüfen</button></form>
+</dialog>
+<div id="printout"></div>
+<script src="engine.js"></script>
+<script src="view3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
