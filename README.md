@@ -12,7 +12,9 @@ Wandpläne, Zuschnitt- und Einkaufsliste. Idee nach dem Tool „FRAME“ von Lin
 > Ebenfalls nicht geprüft: Schnee- und Windlasten, Aussteifung, Verankerung, Fundament, Brand-, Wärme- und Feuchteschutz, Baugenehmigung.
 
 ## Starten
-`Staenderwerk.html` herunterladen und doppelklicken, mehr braucht es nicht: keine Installation, kein Konto. Am besten am Computer in
+**Direkt im Browser: https://maddin777.github.io/Staenderwerk/**
+
+Oder ohne Webseite: `Staenderwerk.html` herunterladen und doppelklicken, mehr braucht es nicht: keine Installation, kein Konto. Am besten am Computer in
 Chrome, Edge oder Firefox. Entwürfe bleiben im eigenen Browser. Nur die 3D-Ansicht braucht Internet (lädt three.js 0.170 von jsDelivr).
 
 Entwürfe tauschen: „Speichern“ legt eine JSON-Datei ab, die andere mit „Öffnen“ laden können.
