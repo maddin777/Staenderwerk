@@ -16,14 +16,19 @@
   let gespeichert = true, altText = null;   // gespeichert: Autospeichern klappt; altText: unlesbarer Stand, von dem es noch keine Kopie gibt
   const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); gespeichert = true; } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
   /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt */
-  const merk = w => { weg = w; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
+  const merk = w => { weg = w; if (altText !== null) return; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
   const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
-  const wegText = w => `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
+  const istAlt = t => t.startsWith('Dein gespeicherter Stand');   // Meldung über den Stand, der sich beim Start nicht öffnen ließ. Sie bleibt bis „Gelesen“, auch nach „Neu“ und „Öffnen“
+  const altStand = () => { if (altText !== null) return altText; try { return weg.some(istAlt) ? localStorage.getItem(KEY + '.defekt') : null; } catch (e) { return null; } };
+  const grund = err => err instanceof SyntaxError ? 'kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'nicht zu berechnen' : err.message;
+  const fussnote = () => { const t = altText !== null ? '<b>Autospeichern wartet</b>, siehe Reiter „Gebäude“' : !gespeichert ? '<b>Autospeichern geht nicht</b>, bitte Datei speichern' : weg.some(istAlt) ? '<b>Dein alter Stand ist nicht offen</b>, siehe Reiter „Gebäude“' : ''; return t && `<span style="color:var(--red)">${t}</span>`; };
+  const wegText = w => w.some(istAlt) ? 'Dein gespeicherter Stand ließ sich nicht öffnen, siehe Reiter „Gebäude“' : `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
   function set(m, hist = true, w) {   // w: neue Meldung zu verworfenen Angaben. Erst rechnen, dann übernehmen: Scheitert die Rechnung, bleibt alles beim Alten
     const gross = E.zuGross(m); if (gross) { flash(gross); if (D) draw(); return false; } const d = E.derive(m);
     if (hist) { undo.push(JSON.stringify(model)); if (undo.length > 200) undo.shift(); redo = []; }
-    report = null; model = m; D = d; store(); if (w) merk(w); draw(); return true;
+    report = null; model = m; D = d; store(); if (w) merk([...weg.filter(istAlt), ...w]); draw(); return true;
   }
+  const ziehen = m => { const vor = drag.moved; drag.moved = true; if (set(m, false)) return true; drag.moved = vor; return false; };   // Abgelehnt heißt nicht bewegt, sonst entsteht ein leerer Rückgängig-Schritt
   function travel(from, to) {
     if (!from.length) return; const m = JSON.parse(from[from.length - 1]), d = E.derive(m); from.pop(); to.push(JSON.stringify(model)); model = m;
     sel = draft = picked = report = null; D = d; store(); draw();
@@ -223,7 +228,7 @@
     const n = place(w, o, snapAlong(w, along)); if (sill !== undefined && o.kind === 'window') n.sill = sill;
     const others = w.ops.filter(q => q.id !== o.id); if (E.checkOpening(w, n, others, model.rules)) return;
     const old = model.ops.find(q => q.id === o.id); if (old.x === n.x && old.y === n.y && old.sill === n.sill && old.o === n.o) return;
-    drag.moved = true; set({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) }, false);
+    ziehen({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) });
   }
   function dragOwn(p) {
     const o = drag.own, dx = p.x - drag.p.x, dy = p.y - drag.p.y; if (!drag.moved && Math.hypot(dx, dy) * cam.k < 5) return; let n;
@@ -233,7 +238,7 @@
       if (drag.grip) { const v = snapPt(p)[k]; if (drag.grip === 1 ? o[k + 2] - v < 300 : v - o[k + 1] < 300) return; n = { ...o, [k + drag.grip]: v }; }
       else { const q = snapPt({ x: o.x1 + dx, y: o.y1 + dy }), a = sn(h ? dx : dy); n = { ...o, [c + 1]: q[c], [c + 2]: q[c], [k + 1]: o[k + 1] + a, [k + 2]: o[k + 2] + a }; }
     }
-    if (JSON.stringify(n) === JSON.stringify(selOwn())) return; drag.moved = true; set(putOwn(n), false);
+    if (JSON.stringify(n) === JSON.stringify(selOwn())) return; ziehen(putOwn(n));
   }
   svg.addEventListener('pointermove', e => {
     const p = raw(e); mouse = tool === 'meas' ? snapFace(p) : tool === 'post' ? snapPost(p) : snapPt(p);
@@ -243,8 +248,8 @@
     if (drag && drag.wall) {
       const w = drag.wall, d = w.o === 'h' ? p.y - drag.p.y : p.x - drag.p.x;
       if (!drag.moved && Math.abs(d) * cam.k < 5) return;
-      const m = E.moveLine(drag.base, w.o, w.c, w.n0, w.n1, sn(w.c + d)), to = m.movedTo ?? w.c; delete m.movedTo; drag.moved = true;
-      set(m, false); const n = D.walls.find(q => q.o === w.o && Math.abs(q.c - to) < 1 && Math.abs(q.n0 - w.n0) < 1); sel = n ? { wall: n.key } : null; if (n) wallKey = n.key; return draw();
+      const m = E.moveLine(drag.base, w.o, w.c, w.n0, w.n1, sn(w.c + d)), to = m.movedTo ?? w.c; delete m.movedTo;
+      if (!ziehen(m)) return; const n = D.walls.find(q => q.o === w.o && Math.abs(q.c - to) < 1 && Math.abs(q.n0 - w.n0) < 1); sel = n ? { wall: n.key } : null; if (n) wallKey = n.key; return draw();
     }
     if (tool === 'window' || tool === 'door') { const w = wallAt(p, 16); ghost = w ? makeGhost(w, w.o === 'h' ? p.x : p.y) : null; if (!hintT) ghost && ghost.err ? hint('Geht hier nicht: ' + ghost.err, true) : toolHint(); return drawPlan(); }
     if (tool !== 'sel') drawPlan(); else svg.style.cursor = ownAt(p) || wallAt(p) ? 'move' : 'default';
@@ -324,10 +329,10 @@
   /* ---------- Gebäude ---------- */
   function drawBau() {
     const b = model.bau, eff = D.bau, names = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.name || v])), none = { '': 'Nicht gewählt' };
-    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
+    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`, alt = weg.filter(istAlt), neu = weg.filter(t => !istAlt(t));
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(weg.slice(0, 20).join('; '))}${weg.length > 20 ? ` und ${weg.length - 20} weitere` : ''}.<div class="row"><button data-do="gelesen">Gelesen</button>${altText === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}</div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${alt.map(t => `<p>${esc(t)}.</p>`).join('')}${neu.length ? `${neu.length === 1 ? 'Eine Angabe' : neu.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(neu.slice(0, 20).join('; '))}${neu.length > 20 ? ` und ${neu.length - 20} weitere` : ''}.` : ''}<div class="row">${altStand() === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}<button data-do="gelesen">${altText === null ? 'Gelesen' : 'Gelesen, alten Stand verwerfen'}</button></div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -431,7 +436,7 @@
       + p.gruppen.map(g => { const k = g.key, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
   $('v-bau').addEventListener('click', e => {
-    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); draw(); } if (e.target.dataset.do === 'sichern' && altText !== null) download('Ständerwerk alter Stand.json', altText, 'application/json');
+    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); try { localStorage.setItem(KEY + '.gelesen', JSON.stringify(Aufbau.fremde(model))); } catch (e) { /* dann steht die Meldung beim nächsten Start noch einmal da */ } draw(); } if (e.target.dataset.do === 'sichern' && altStand() !== null) download('Ständerwerk alter Stand.json', altStand(), 'application/json');
   });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
@@ -491,7 +496,8 @@
     if (k === 'holz') set({ ...model, rules: { ...model.rules, price: v || 0 } }); else {
       const preise = { ...model.preise }, l = bedarf().posten, p = l.find(q => q.key === k);
       if (v !== null) preise[k] = v; else if (p && p.gemeinsam) {   // geleert wird der gemeinsame Preis, außer ein sichtbarer Posten trägt ihn selbst
-        const b = l.find(q => q.key === p.basis); if (b) { flash(`Der Preis gilt gemeinsam mit „${b.name}“. Lösch ihn dort oder trag hier einen eigenen ein`); drawMat(); return $(id).focus(); } delete preise[p.basis];
+        const b = l.find(q => q.key === p.basis); if (b) { flash(`Der Preis gilt gemeinsam mit „${b.name}“. Lösch ihn dort oder trag hier einen eigenen ein`); drawMat(); return $(id).focus(); }
+        for (const q of l) if (q !== p && q.gemeinsam && q.basis === p.basis) preise[q.key] = preise[p.basis]; delete preise[p.basis];   // die anderen behalten ihn als eigenen
       } else delete preise[k];
       set({ ...model, preise });
     }
@@ -609,7 +615,7 @@
       return set({ ...model, rules });
     }
     if (el.type === 'checkbox') return set({ ...model, rules: { ...model.rules, [k]: el.checked } });
-    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < E.STOCK[0] || v > E.STOCK[1])) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
+    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < E.STOCK[0] || v > E.STOCK[1])) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); if (a.length > E.STOCKMAX) return bad(`Höchstens ${E.STOCKMAX} Lagerlängen`); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
     const v = parse(el.value); if (!Number.isFinite(v)) return bad('Bitte eine Zahl eingeben');
     if (/^(beam|post)\./.test(k)) { if (v < 20 || v > 600) return bad('Erlaubt sind 20 bis 600'); const [a, f] = k.split('.'); defs[a] = { ...(a === 'beam' ? beamSize() : postSize()), [f]: v }; return; }
     if (k.startsWith('own.')) {
@@ -658,7 +664,7 @@
     panel(); toolHint();
     if (view === 'bau') drawBau(); if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
     const op = k => model.ops.filter(o => o.kind === k).length;
-    $('status').innerHTML = `${gespeichert && altText === null ? '' : '<span style="color:var(--red)"><b>Autospeichern geht nicht</b>, bitte Datei speichern</span>'}<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
+    $('status').innerHTML = `${fussnote()}<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
   }
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -667,10 +673,13 @@
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { altText = null; sel = picked = null; View3D.reframe(); set(E.blank(model.rules), true, []); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => {
+    if (altText !== null) { setView('bau'); return flash('Sichere zuerst den alten Stand oder drück „Gelesen“, sonst ist er verloren'); }
+    sel = picked = null; View3D.reframe(); set(E.blank(model.rules), true, []); setView('plan'); fit(); setTool('room');
+  };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), w = [...g.w, ...g.fremd]; sel = picked = null; View3D.reframe(); set(g.m, true, w); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'Die Datei lässt sich nicht berechnen, dein bisheriger Stand bleibt offen' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), w = [...g.w, ...g.fremd]; sel = picked = null; View3D.reframe(); set(g.m, true, w); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(`Datei nicht geöffnet: ${grund(err)}. Dein bisheriger Stand bleibt offen`); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -696,9 +705,11 @@
   function beginn() {   // Gespeicherten Stand holen. Ist er unlesbar, bleibt eine Kopie im Browser, sonst überschriebe ihn die nächste Änderung
     let text = null, alt = []; try { text = localStorage.getItem(KEY); alt = JSON.parse(localStorage.getItem(KEY + '.weg')); } catch (e) { /* ohne Speicher oder ohne alte Meldung */ }
     alt = Array.isArray(alt) ? alt.filter(t => typeof t === 'string') : [];
-    if (text) try { const { m, w } = lies(text); D = E.derive(m); model = m; merk([...new Set([...alt, ...w])]); return; } catch (e) {
+    if (text) try { const { m, w, fremd } = lies(text); D = E.derive(m); model = m; let gelesen = [];   // unbekannte Baustoffe bleiben im Modell, deshalb nur melden, was noch nicht gelesen ist
+      try { gelesen = JSON.parse(localStorage.getItem(KEY + '.gelesen')) || []; } catch (e) { /* dann noch einmal melden */ }
+      merk([...new Set([...alt, ...w, ...fremd.filter(t => !gelesen.includes(t))])]); return; } catch (e) {
       let kopie = false; try { const da = localStorage.getItem(KEY + '.defekt'); if (da === null) localStorage.setItem(KEY + '.defekt', text); kopie = da === null || da === text; } catch (f) { /* kein Platz für die Kopie, die Meldung sagt es */ }
-      if (!kopie) altText = text; merk([...new Set([...alt, 'Der gespeicherte Stand war nicht lesbar, deshalb ist das Beispielhaus offen. ' + (kopie ? `Eine Kopie liegt im Browserspeicher unter ${KEY}.defekt` : 'Es gibt keine Kopie davon: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch')])]);
+      if (!kopie) altText = text; merk([`Dein gespeicherter Stand ließ sich nicht öffnen (${grund(e)}), deshalb ist das Beispielhaus offen. ` + (kopie ? 'Eine Kopie bleibt im Browser, du kannst sie hier als Datei sichern' : 'Er ist die einzige Fassung: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch'), ...alt.filter(t => !istAlt(t))]);
     }
     model = E.example(); D = E.derive(model);
   }

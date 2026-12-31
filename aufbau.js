@@ -150,9 +150,9 @@
   /* ---------- Alles für ein Bauteil ---------- */
   function rechne(model, D, teil) {
     if (teil === 'innenwand') return innenwaende(model, D);
-    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
+    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: root.Engine.balkenOf(model).hatBoden && !D.rooms.length ? RAUMLOS + '.' : '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
     if (!F || !(F.gefach > 0)) { if (teil === 'dach' && model.rules.roofType === 'none') return { teil, leer: 'Es ist kein Dach gewählt.' }; if (!D.rooms.length) return { teil, leer: RAUMLOS + '.' }; if (teil === 'dach') return { teil, leer: 'Das Dach ist ausgelassen, weil der Grundriss nicht rechteckig ist.' }; }
-    if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenabstand und Raumbreite.' };
+    if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenbreite und Raumbreite.' };
     const R = model.rules, dach = teil === 'dach', wand = teil === 'wand', aufPlatte = teil === 'platte', B = root.Engine.balkenOf(model), list = schichten(model, teil), da = list.filter(e => e.m), at = p => list.find(e => e.platz === p), i0 = aufPlatte ? list.length : list.findIndex(e => e.platz === 'gefach');
     const [tief, maß] = { wand: [R.extDepth, 'Wandtiefe'], dach: [R.rafterH, 'Sparrenhöhe'], boden: [B.bodenH, 'Balkenhöhe'], decke: [B.deckeH, 'Balkenhöhe'], platte: [1, ''] }[teil]; if (!(tief > 0 && F.gefach > 0 && (F.holz > 0 || aufPlatte) && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${maß}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
     const f = Math.min(1, F.holz / (dach ? F.deck : F.gefach)), aussenF = dach ? F.deck : F.aussen, hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
@@ -273,7 +273,7 @@
     D.rooms.forEach((r, i) => {
       const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
       if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
-      if (D.decke) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null, holz); }
+      if (D.decke && D.decke.holz.length) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null, holz); }
     });
     if (D.roofInfo) {   // Dachflächen in ihrer wahren Größe, v von der Traufe zum First
       const { type, L, S, th, alongX: X } = D.roofInfo.geo, ov = D.roofInfo.overhang, cos = Math.cos(th), [x0, y0] = D.foot;
@@ -337,10 +337,10 @@
   const stoesse = teile => { const r = teile.flatMap((t, i) => (t.rects || []).map(q => ({ i, q }))); return [...new Set(r.filter(a => r.some(b => a.i !== b.i && Math.abs(a.q[2] - b.q[0]) < 0.3 && Math.min(a.q[3], b.q[3]) - Math.max(a.q[1], b.q[1]) > 1)).map(a => Math.round(a.q[2])))]; };   // wo in einer Reihe wirklich zwei Platten aneinanderliegen
   function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
     const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0, kreuz = 0, vor = []; const boden = !!f.holz && !f.steht && !f.raster;
-    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) { const start = teile.length, { stuecke, raender } = boden ? strecken(f, v, Math.min(v + B, f.h)) : { stuecke: [[0, f.b]] }; for (const [von, ende] of stuecke) for (let u = von, first = true; u < ende - 0.15; first = false) {
+    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) { const start = teile.length, { stuecke, raender } = boden ? strecken(f, v, Math.min(v + B, f.h)) : { stuecke: [[0, f.b]] }; let tragend = null; for (const [von, ende] of stuecke) for (let u = von, first = true; u < ende - 0.15; first = false) {
       const max = first && f.versatz && n % 2 && !(boden && ende - u <= A + 0.1) ? A / 2 : A; let e = Math.min(u + max, ende);
       if (e < ende - 0.15 && boden) {   // Holzboden: erst ein Balken, der die ganze Reihe trägt, dann kein Streifen unter 150 mm am Rand, dann Abstand zur Fuge der Reihe davor, dann die längste Platte
-        const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), breit = l => l.filter(x => raender.every(y => Math.abs(x - y) < 0.2 || Math.abs(x - y) >= 150)), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0], wahl = l => kurz(frisch(breit(l))) || kurz(breit(l)) || kurz(frisch(l)) || kurz(l);
+        const { ganz, alle } = tragend || (tragend = achsen(f, v, Math.min(v + B, f.h))), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), breit = l => l.filter(x => raender.every(y => Math.abs(x - y) < 0.2 || Math.abs(x - y) >= 150)), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0], wahl = l => kurz(frisch(breit(l))) || kurz(breit(l)) || kurz(frisch(l)) || kurz(l);
         e = wahl(nah(ganz)) || wahl(nah(alle)) || e;
       }
       if (e < ende - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
@@ -400,13 +400,14 @@
   }
   /* Was in Mengen, Kosten und Listen fehlt, obwohl es gewählt ist, mit Grund. Anzeige und alle drei CSV nennen es */
   function luecken(model, D) {
-    if (!D.walls.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf', innenwand: 'Flächen' };
+    if (!D.walls.length && !D.pieces.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf', innenwand: 'Flächen' };
     for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte', 'innenwand']) {
-      if (teil === 'dach' && R.roofType === 'none') continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
-      if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
+      if ((teil === 'dach' && R.roofType === 'none') || (teil === 'wand' && !D.walls.length)) continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
+      if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos && D.walls.length ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
       if (teil === 'wand' && r.flaechen.frei > 0.001) out.push(`Außenwand: ${r.flaechen.frei.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier. Dach, Decke und Boden gibt es nur bei geschlossenen Räumen`);
       for (const e of r.liste) if (e.fremd) out.push(`${TEIL[teil]}, ${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gezählt ist der Startwert ${e.m ? e.m.name : 'ohne'}`);
     }
+    if (raumlos && B.hatBoden && D.fundament.art === 'platte') out.push(`Bodenplatte: Beton und Kies fehlen hier. ${RAUMLOS}`);   // trägt hier den Holzboden
     if (!(R.panelW > 0 && R.panelH > 0)) out.push('Das Plattenformat ist ungültig, deshalb fehlen alle Platten');
     return out;
   }
@@ -430,6 +431,7 @@
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
     const hat = k => k !== undefined && Object.prototype.hasOwnProperty.call(preise, k);
     for (const p of posten) { p.gemeinsam = p.key !== 'holz' && !hat(p.key) && hat(p.basis); const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : hat(p.key) ? preise[p.key] : p.gemeinsam ? preise[p.basis] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
+    const geteilt = posten.filter(p => p.gemeinsam).map(p => p.name); if (geteilt.length) notizen.push(`Preis vom gleichen Baustoff in gleicher Dicke übernommen, nicht für diesen Kennwert eingetragen: ${geteilt.join('; ')}`);
     return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D), notizen };
   }
   root.Aufbau = { fremde, luecken, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };

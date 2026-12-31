@@ -854,7 +854,7 @@
     edges(slabRects, [], l => { q.aussen += l * H; });
     for (const r of rooms) edges(r.cells, rects, (l, x, y) => { const w = walls.find((_, i) => { const c = rects[i]; return x > c[0] && x < c[2] && y > c[1] && y < c[3] && walls[i].cls === 'ext'; }); q[w ? 'innen' : 'innenwand'] += l * H; });
     for (const w of walls) {
-      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; trenn.gefach += w.len * H - op; for (const p of w.pieces) if (p.d0 === 0) trenn.holz += (p.s1 - p.s0) * (p.z1 - p.z0); continue; }
+      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; if (w.pieces.length) trenn.gefach += w.len * H - op; for (const p of w.pieces) if (p.d0 === 0) trenn.holz += (p.s1 - p.s0) * (p.z1 - p.z0); continue; }
       const iv = [];   // Stücke der Wand, die an einen Raum grenzen
       for (const c of slabRects) { const [p0, p1, s0, s1] = w.o === 'h' ? [c[1], c[3], c[0], c[2]] : [c[0], c[2], c[1], c[3]]; if (w.c > p0 && w.c < p1 && Math.min(s1, w.a1) - Math.max(s0, w.a0) > EPS) iv.push([Math.max(s0, w.a0) - w.a0, Math.min(s1, w.a1) - w.a0]); }
       iv.sort((a, b) => a[0] - b[0]); const run = []; for (const v of iv) { const l = run[run.length - 1]; if (l && v[0] <= l[1] + EPS) l[1] = Math.max(l[1], v[1]); else run.push(v.slice()); }
@@ -1031,7 +1031,7 @@
 
   /* Regeln: Feld -> erlaubter Bereich, gilt für die Eingabe in der Seitenleiste und für Dateien. Außerhalb davon kann die Rechnung hängen (Stielabstand 0, Neigung 90°) */
   const REGELN = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], blockMax: [300, 6000], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
-  const STOCK = [500, 20000], WAHLEN = { roofType: Object.keys(ROOFS), ridgeDir: ['auto', 'x', 'y'], eave: ['S', 'N', 'W', 'O'], cut: [0, 1, 5, 10], blocking: [true, false] };
+  const STOCK = [500, 20000], STOCKMAX = 100, WAHLEN = { roofType: Object.keys(ROOFS), ridgeDir: ['auto', 'x', 'y'], eave: ['S', 'N', 'W', 'O'], cut: [0, 1, 5, 10], blocking: [true, false] };
   const REGELNAME = { height: 'Wandhöhe', cc: 'Stielabstand', t: 'Holzdicke', extDepth: 'Tiefe Außenwand', intDepth: 'Tiefe Innenwand', topPlates: 'Rähmlagen', blockMax: 'Riegelabstand', h1: 'Sturzhöhe bis 1.200', h2: 'Sturzhöhe bis 1.800', h3: 'Sturzhöhe bis 2.400', h4: 'Sturzhöhe darüber', pitch: 'Dachneigung', overhang: 'Dachüberstand', roofCC: 'Sparrenabstand', rafterH: 'Sparrenhöhe', kerf: 'Sägeschnitt', panelW: 'Plattenbreite', panelH: 'Plattenlänge', sheetWaste: 'Zuschlag', slab: 'Dicke der Bodenplatte', price: 'Holzpreis', roofType: 'Dachform', ridgeDir: 'Firstrichtung', eave: 'Traufseite', cut: 'Zuschnitt vereinfachen', blocking: 'Querriegel', stock: 'Lagerlänge', preset: 'Vorgabe' };
   function readRegeln(q, weg = []) {
     if (!q || typeof q !== 'object' || Array.isArray(q)) q = {};
@@ -1043,7 +1043,7 @@
       const v = q[k]; if (['name', 'preset', 'roofOn'].includes(k)) continue;
       if (Object.keys(REGELN).includes(k)) { if (typeof v === 'number' && v >= REGELN[k][0] && v <= REGELN[k][1] && (k !== 'topPlates' || Number.isInteger(v))) rules[k] = v; else if (k === 'height' && typeof v === 'number' && v > REGELN.height[0] - 20 && v < REGELN.height[1] + 20) { rules.height = v < REGELN.height[0] ? REGELN.height[0] : REGELN.height[1]; weg.push(`Wandhöhe = ${wert(v)}, gesetzt auf ${rules.height}`); } else fort(k); }   // „Optimieren“ ging in früheren Fassungen knapp über die Grenze
       else if (Object.keys(WAHLEN).includes(k)) { if (WAHLEN[k].includes(v)) rules[k] = v; else fort(k); }
-      else if (k === 'stock' && Array.isArray(v)) { const gut = v.filter(x => typeof x === 'number' && x >= STOCK[0] && x <= STOCK[1]); if (gut.length < v.length || !v.length) weg.push(`${REGELNAME.stock} = ${v.length ? v.filter(x => !gut.includes(x)).slice(0, 5).map(wert).join(', ') : 'leer'}`); if (gut.length) rules.stock = gut; }
+      else if (k === 'stock' && Array.isArray(v)) { if (v.length > STOCKMAX) weg.push(`Lagerlänge: ${v.length - STOCKMAX} über der Höchstzahl von ${STOCKMAX}`); const l = v.slice(0, STOCKMAX), gut = l.filter(x => typeof x === 'number' && x >= STOCK[0] && x <= STOCK[1]); if (gut.length < l.length || !l.length) weg.push(`${REGELNAME.stock} = ${l.length ? l.filter(x => !gut.includes(x)).slice(0, 5).map(wert).join(', ') : 'leer'}`); if (gut.length) rules.stock = gut; }
       else if (k === 'stock') fort(k); else weg.push(`Regel ${wert(k)}`);
     }
     return rules;
@@ -1056,7 +1056,7 @@
   /* Grenze für Häuser, deren Berechnung den Browser anhalten würde. Gilt beim Zeichnen und für Dateien. Leer heißt: passt */
   function zuGross(m) {
     const alle = [...m.segs, ...m.ops, ...(m.beams || []), ...(m.posts || [])]; if (alle.some(o => Object.values(o).some(v => typeof v === 'number' && !(Math.abs(v) <= 1e6)))) return 'Ein Maß liegt zu weit außerhalb';
-    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; if (weit(x) > 1e5 || weit(y) > 1e5) return 'Das Haus ist größer als 100 m, das berechnet das Tool nicht';
+    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; const flaeche = weit(x) * weit(y), R = m.rules; if (weit(x) > 1e5 || weit(y) > 1e5 || flaeche > 3.6e9) return 'Das Haus ist größer als 100 m oder 3.600 m², das berechnet das Tool nicht'; if (R && R.panelW * R.panelH > 0 && flaeche / (R.panelW * R.panelH) > 5500) return 'Für ein Haus dieser Größe sind die Platten zu klein, das berechnet das Tool nicht';
     return new Set(x.map(r1)).size * new Set(y.map(r1)).size > 400 ? 'Zu viele verschiedene Wandachsen, das berechnet das Tool nicht' : '';
   }
   /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was nicht übernommen wurde; die Oberfläche zeigt es an */
@@ -1072,9 +1072,9 @@
     const beams = gerade(liste(m.beams, 'Pfetten').map((b, i) => ({ id: 'b' + (i + 1), x1: num(b.x1), y1: num(b.y1), x2: num(b.x2), y2: num(b.y2), w: size(b.w), h: size(b.h) })), 'Pfetten', b => (Math.abs(b.x1 - b.x2) < EPS) !== (Math.abs(b.y1 - b.y2) < EPS));
     const posts = liste(m.posts, 'Pfosten').map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     const name = typeof m.name === 'string' && m.name ? m.name.slice(0, 80) : 'Ohne Namen'; if (m.name !== undefined && m.name !== name) weg.push(typeof m.name === 'string' && m.name ? 'Name auf 80 Zeichen gekürzt' : 'Name'); for (const k of Object.keys(m)) if (!['name', 'rules', 'segs', 'ops', 'beams', 'posts', 'bau', 'aufbau', 'grund', 'balken', 'preise', 'movedTo'].includes(k)) weg.push(`Feld ${wert(k)}`);
-    const gross = zuGross({ segs, ops, beams, posts }); if (gross) throw new Error(gross);
+    const gross = zuGross({ rules, segs, ops, beams, posts }); if (gross) throw new Error(gross);
     return { name, rules, segs: normalize(segs), ops, beams, posts, bau: readBau(m.bau, weg), aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg), preise: readPreise(m.preise, weg) };
   }
 
-  root.Engine = { zuGross, REGELN, STOCK, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { zuGross, REGELN, STOCK, STOCKMAX, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

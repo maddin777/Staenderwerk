@@ -1072,7 +1072,7 @@ summary { cursor: pointer; }
     edges(slabRects, [], l => { q.aussen += l * H; });
     for (const r of rooms) edges(r.cells, rects, (l, x, y) => { const w = walls.find((_, i) => { const c = rects[i]; return x > c[0] && x < c[2] && y > c[1] && y < c[3] && walls[i].cls === 'ext'; }); q[w ? 'innen' : 'innenwand'] += l * H; });
     for (const w of walls) {
-      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; trenn.gefach += w.len * H - op; for (const p of w.pieces) if (p.d0 === 0) trenn.holz += (p.s1 - p.s0) * (p.z1 - p.z0); continue; }
+      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; if (w.pieces.length) trenn.gefach += w.len * H - op; for (const p of w.pieces) if (p.d0 === 0) trenn.holz += (p.s1 - p.s0) * (p.z1 - p.z0); continue; }
       const iv = [];   // Stücke der Wand, die an einen Raum grenzen
       for (const c of slabRects) { const [p0, p1, s0, s1] = w.o === 'h' ? [c[1], c[3], c[0], c[2]] : [c[0], c[2], c[1], c[3]]; if (w.c > p0 && w.c < p1 && Math.min(s1, w.a1) - Math.max(s0, w.a0) > EPS) iv.push([Math.max(s0, w.a0) - w.a0, Math.min(s1, w.a1) - w.a0]); }
       iv.sort((a, b) => a[0] - b[0]); const run = []; for (const v of iv) { const l = run[run.length - 1]; if (l && v[0] <= l[1] + EPS) l[1] = Math.max(l[1], v[1]); else run.push(v.slice()); }
@@ -1249,7 +1249,7 @@ summary { cursor: pointer; }
 
   /* Regeln: Feld -> erlaubter Bereich, gilt für die Eingabe in der Seitenleiste und für Dateien. Außerhalb davon kann die Rechnung hängen (Stielabstand 0, Neigung 90°) */
   const REGELN = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], blockMax: [300, 6000], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
-  const STOCK = [500, 20000], WAHLEN = { roofType: Object.keys(ROOFS), ridgeDir: ['auto', 'x', 'y'], eave: ['S', 'N', 'W', 'O'], cut: [0, 1, 5, 10], blocking: [true, false] };
+  const STOCK = [500, 20000], STOCKMAX = 100, WAHLEN = { roofType: Object.keys(ROOFS), ridgeDir: ['auto', 'x', 'y'], eave: ['S', 'N', 'W', 'O'], cut: [0, 1, 5, 10], blocking: [true, false] };
   const REGELNAME = { height: 'Wandhöhe', cc: 'Stielabstand', t: 'Holzdicke', extDepth: 'Tiefe Außenwand', intDepth: 'Tiefe Innenwand', topPlates: 'Rähmlagen', blockMax: 'Riegelabstand', h1: 'Sturzhöhe bis 1.200', h2: 'Sturzhöhe bis 1.800', h3: 'Sturzhöhe bis 2.400', h4: 'Sturzhöhe darüber', pitch: 'Dachneigung', overhang: 'Dachüberstand', roofCC: 'Sparrenabstand', rafterH: 'Sparrenhöhe', kerf: 'Sägeschnitt', panelW: 'Plattenbreite', panelH: 'Plattenlänge', sheetWaste: 'Zuschlag', slab: 'Dicke der Bodenplatte', price: 'Holzpreis', roofType: 'Dachform', ridgeDir: 'Firstrichtung', eave: 'Traufseite', cut: 'Zuschnitt vereinfachen', blocking: 'Querriegel', stock: 'Lagerlänge', preset: 'Vorgabe' };
   function readRegeln(q, weg = []) {
     if (!q || typeof q !== 'object' || Array.isArray(q)) q = {};
@@ -1261,7 +1261,7 @@ summary { cursor: pointer; }
       const v = q[k]; if (['name', 'preset', 'roofOn'].includes(k)) continue;
       if (Object.keys(REGELN).includes(k)) { if (typeof v === 'number' && v >= REGELN[k][0] && v <= REGELN[k][1] && (k !== 'topPlates' || Number.isInteger(v))) rules[k] = v; else if (k === 'height' && typeof v === 'number' && v > REGELN.height[0] - 20 && v < REGELN.height[1] + 20) { rules.height = v < REGELN.height[0] ? REGELN.height[0] : REGELN.height[1]; weg.push(`Wandhöhe = ${wert(v)}, gesetzt auf ${rules.height}`); } else fort(k); }   // „Optimieren“ ging in früheren Fassungen knapp über die Grenze
       else if (Object.keys(WAHLEN).includes(k)) { if (WAHLEN[k].includes(v)) rules[k] = v; else fort(k); }
-      else if (k === 'stock' && Array.isArray(v)) { const gut = v.filter(x => typeof x === 'number' && x >= STOCK[0] && x <= STOCK[1]); if (gut.length < v.length || !v.length) weg.push(`${REGELNAME.stock} = ${v.length ? v.filter(x => !gut.includes(x)).slice(0, 5).map(wert).join(', ') : 'leer'}`); if (gut.length) rules.stock = gut; }
+      else if (k === 'stock' && Array.isArray(v)) { if (v.length > STOCKMAX) weg.push(`Lagerlänge: ${v.length - STOCKMAX} über der Höchstzahl von ${STOCKMAX}`); const l = v.slice(0, STOCKMAX), gut = l.filter(x => typeof x === 'number' && x >= STOCK[0] && x <= STOCK[1]); if (gut.length < l.length || !l.length) weg.push(`${REGELNAME.stock} = ${l.length ? l.filter(x => !gut.includes(x)).slice(0, 5).map(wert).join(', ') : 'leer'}`); if (gut.length) rules.stock = gut; }
       else if (k === 'stock') fort(k); else weg.push(`Regel ${wert(k)}`);
     }
     return rules;
@@ -1274,7 +1274,7 @@ summary { cursor: pointer; }
   /* Grenze für Häuser, deren Berechnung den Browser anhalten würde. Gilt beim Zeichnen und für Dateien. Leer heißt: passt */
   function zuGross(m) {
     const alle = [...m.segs, ...m.ops, ...(m.beams || []), ...(m.posts || [])]; if (alle.some(o => Object.values(o).some(v => typeof v === 'number' && !(Math.abs(v) <= 1e6)))) return 'Ein Maß liegt zu weit außerhalb';
-    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; if (weit(x) > 1e5 || weit(y) > 1e5) return 'Das Haus ist größer als 100 m, das berechnet das Tool nicht';
+    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; const flaeche = weit(x) * weit(y), R = m.rules; if (weit(x) > 1e5 || weit(y) > 1e5 || flaeche > 3.6e9) return 'Das Haus ist größer als 100 m oder 3.600 m², das berechnet das Tool nicht'; if (R && R.panelW * R.panelH > 0 && flaeche / (R.panelW * R.panelH) > 5500) return 'Für ein Haus dieser Größe sind die Platten zu klein, das berechnet das Tool nicht';
     return new Set(x.map(r1)).size * new Set(y.map(r1)).size > 400 ? 'Zu viele verschiedene Wandachsen, das berechnet das Tool nicht' : '';
   }
   /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was nicht übernommen wurde; die Oberfläche zeigt es an */
@@ -1290,11 +1290,11 @@ summary { cursor: pointer; }
     const beams = gerade(liste(m.beams, 'Pfetten').map((b, i) => ({ id: 'b' + (i + 1), x1: num(b.x1), y1: num(b.y1), x2: num(b.x2), y2: num(b.y2), w: size(b.w), h: size(b.h) })), 'Pfetten', b => (Math.abs(b.x1 - b.x2) < EPS) !== (Math.abs(b.y1 - b.y2) < EPS));
     const posts = liste(m.posts, 'Pfosten').map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     const name = typeof m.name === 'string' && m.name ? m.name.slice(0, 80) : 'Ohne Namen'; if (m.name !== undefined && m.name !== name) weg.push(typeof m.name === 'string' && m.name ? 'Name auf 80 Zeichen gekürzt' : 'Name'); for (const k of Object.keys(m)) if (!['name', 'rules', 'segs', 'ops', 'beams', 'posts', 'bau', 'aufbau', 'grund', 'balken', 'preise', 'movedTo'].includes(k)) weg.push(`Feld ${wert(k)}`);
-    const gross = zuGross({ segs, ops, beams, posts }); if (gross) throw new Error(gross);
+    const gross = zuGross({ rules, segs, ops, beams, posts }); if (gross) throw new Error(gross);
     return { name, rules, segs: normalize(segs), ops, beams, posts, bau: readBau(m.bau, weg), aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg), preise: readPreise(m.preise, weg) };
   }
 
-  root.Engine = { zuGross, REGELN, STOCK, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { zuGross, REGELN, STOCK, STOCKMAX, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -1559,9 +1559,9 @@ summary { cursor: pointer; }
   /* ---------- Alles für ein Bauteil ---------- */
   function rechne(model, D, teil) {
     if (teil === 'innenwand') return innenwaende(model, D);
-    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
+    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: root.Engine.balkenOf(model).hatBoden && !D.rooms.length ? RAUMLOS + '.' : '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
     if (!F || !(F.gefach > 0)) { if (teil === 'dach' && model.rules.roofType === 'none') return { teil, leer: 'Es ist kein Dach gewählt.' }; if (!D.rooms.length) return { teil, leer: RAUMLOS + '.' }; if (teil === 'dach') return { teil, leer: 'Das Dach ist ausgelassen, weil der Grundriss nicht rechteckig ist.' }; }
-    if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenabstand und Raumbreite.' };
+    if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenbreite und Raumbreite.' };
     const R = model.rules, dach = teil === 'dach', wand = teil === 'wand', aufPlatte = teil === 'platte', B = root.Engine.balkenOf(model), list = schichten(model, teil), da = list.filter(e => e.m), at = p => list.find(e => e.platz === p), i0 = aufPlatte ? list.length : list.findIndex(e => e.platz === 'gefach');
     const [tief, maß] = { wand: [R.extDepth, 'Wandtiefe'], dach: [R.rafterH, 'Sparrenhöhe'], boden: [B.bodenH, 'Balkenhöhe'], decke: [B.deckeH, 'Balkenhöhe'], platte: [1, ''] }[teil]; if (!(tief > 0 && F.gefach > 0 && (F.holz > 0 || aufPlatte) && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${maß}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
     const f = Math.min(1, F.holz / (dach ? F.deck : F.gefach)), aussenF = dach ? F.deck : F.aussen, hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
@@ -1682,7 +1682,7 @@ summary { cursor: pointer; }
     D.rooms.forEach((r, i) => {
       const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
       if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
-      if (D.decke) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null, holz); }
+      if (D.decke && D.decke.holz.length) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null, holz); }
     });
     if (D.roofInfo) {   // Dachflächen in ihrer wahren Größe, v von der Traufe zum First
       const { type, L, S, th, alongX: X } = D.roofInfo.geo, ov = D.roofInfo.overhang, cos = Math.cos(th), [x0, y0] = D.foot;
@@ -1746,10 +1746,10 @@ summary { cursor: pointer; }
   const stoesse = teile => { const r = teile.flatMap((t, i) => (t.rects || []).map(q => ({ i, q }))); return [...new Set(r.filter(a => r.some(b => a.i !== b.i && Math.abs(a.q[2] - b.q[0]) < 0.3 && Math.min(a.q[3], b.q[3]) - Math.max(a.q[1], b.q[1]) > 1)).map(a => Math.round(a.q[2])))]; };   // wo in einer Reihe wirklich zwei Platten aneinanderliegen
   function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
     const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0, kreuz = 0, vor = []; const boden = !!f.holz && !f.steht && !f.raster;
-    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) { const start = teile.length, { stuecke, raender } = boden ? strecken(f, v, Math.min(v + B, f.h)) : { stuecke: [[0, f.b]] }; for (const [von, ende] of stuecke) for (let u = von, first = true; u < ende - 0.15; first = false) {
+    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) { const start = teile.length, { stuecke, raender } = boden ? strecken(f, v, Math.min(v + B, f.h)) : { stuecke: [[0, f.b]] }; let tragend = null; for (const [von, ende] of stuecke) for (let u = von, first = true; u < ende - 0.15; first = false) {
       const max = first && f.versatz && n % 2 && !(boden && ende - u <= A + 0.1) ? A / 2 : A; let e = Math.min(u + max, ende);
       if (e < ende - 0.15 && boden) {   // Holzboden: erst ein Balken, der die ganze Reihe trägt, dann kein Streifen unter 150 mm am Rand, dann Abstand zur Fuge der Reihe davor, dann die längste Platte
-        const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), breit = l => l.filter(x => raender.every(y => Math.abs(x - y) < 0.2 || Math.abs(x - y) >= 150)), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0], wahl = l => kurz(frisch(breit(l))) || kurz(breit(l)) || kurz(frisch(l)) || kurz(l);
+        const { ganz, alle } = tragend || (tragend = achsen(f, v, Math.min(v + B, f.h))), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), breit = l => l.filter(x => raender.every(y => Math.abs(x - y) < 0.2 || Math.abs(x - y) >= 150)), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0], wahl = l => kurz(frisch(breit(l))) || kurz(breit(l)) || kurz(frisch(l)) || kurz(l);
         e = wahl(nah(ganz)) || wahl(nah(alle)) || e;
       }
       if (e < ende - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
@@ -1809,13 +1809,14 @@ summary { cursor: pointer; }
   }
   /* Was in Mengen, Kosten und Listen fehlt, obwohl es gewählt ist, mit Grund. Anzeige und alle drei CSV nennen es */
   function luecken(model, D) {
-    if (!D.walls.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf', innenwand: 'Flächen' };
+    if (!D.walls.length && !D.pieces.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf', innenwand: 'Flächen' };
     for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte', 'innenwand']) {
-      if (teil === 'dach' && R.roofType === 'none') continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
-      if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
+      if ((teil === 'dach' && R.roofType === 'none') || (teil === 'wand' && !D.walls.length)) continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
+      if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos && D.walls.length ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
       if (teil === 'wand' && r.flaechen.frei > 0.001) out.push(`Außenwand: ${r.flaechen.frei.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier. Dach, Decke und Boden gibt es nur bei geschlossenen Räumen`);
       for (const e of r.liste) if (e.fremd) out.push(`${TEIL[teil]}, ${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gezählt ist der Startwert ${e.m ? e.m.name : 'ohne'}`);
     }
+    if (raumlos && B.hatBoden && D.fundament.art === 'platte') out.push(`Bodenplatte: Beton und Kies fehlen hier. ${RAUMLOS}`);   // trägt hier den Holzboden
     if (!(R.panelW > 0 && R.panelH > 0)) out.push('Das Plattenformat ist ungültig, deshalb fehlen alle Platten');
     return out;
   }
@@ -1839,6 +1840,7 @@ summary { cursor: pointer; }
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
     const hat = k => k !== undefined && Object.prototype.hasOwnProperty.call(preise, k);
     for (const p of posten) { p.gemeinsam = p.key !== 'holz' && !hat(p.key) && hat(p.basis); const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : hat(p.key) ? preise[p.key] : p.gemeinsam ? preise[p.basis] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
+    const geteilt = posten.filter(p => p.gemeinsam).map(p => p.name); if (geteilt.length) notizen.push(`Preis vom gleichen Baustoff in gleicher Dicke übernommen, nicht für diesen Kennwert eingetragen: ${geteilt.join('; ')}`);
     return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D), notizen };
   }
   root.Aufbau = { fremde, luecken, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
@@ -2019,14 +2021,19 @@ summary { cursor: pointer; }
   let gespeichert = true, altText = null;   // gespeichert: Autospeichern klappt; altText: unlesbarer Stand, von dem es noch keine Kopie gibt
   const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); gespeichert = true; } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
   /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt */
-  const merk = w => { weg = w; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
+  const merk = w => { weg = w; if (altText !== null) return; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
   const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
-  const wegText = w => `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
+  const istAlt = t => t.startsWith('Dein gespeicherter Stand');   // Meldung über den Stand, der sich beim Start nicht öffnen ließ. Sie bleibt bis „Gelesen“, auch nach „Neu“ und „Öffnen“
+  const altStand = () => { if (altText !== null) return altText; try { return weg.some(istAlt) ? localStorage.getItem(KEY + '.defekt') : null; } catch (e) { return null; } };
+  const grund = err => err instanceof SyntaxError ? 'kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'nicht zu berechnen' : err.message;
+  const fussnote = () => { const t = altText !== null ? '<b>Autospeichern wartet</b>, siehe Reiter „Gebäude“' : !gespeichert ? '<b>Autospeichern geht nicht</b>, bitte Datei speichern' : weg.some(istAlt) ? '<b>Dein alter Stand ist nicht offen</b>, siehe Reiter „Gebäude“' : ''; return t && `<span style="color:var(--red)">${t}</span>`; };
+  const wegText = w => w.some(istAlt) ? 'Dein gespeicherter Stand ließ sich nicht öffnen, siehe Reiter „Gebäude“' : `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
   function set(m, hist = true, w) {   // w: neue Meldung zu verworfenen Angaben. Erst rechnen, dann übernehmen: Scheitert die Rechnung, bleibt alles beim Alten
     const gross = E.zuGross(m); if (gross) { flash(gross); if (D) draw(); return false; } const d = E.derive(m);
     if (hist) { undo.push(JSON.stringify(model)); if (undo.length > 200) undo.shift(); redo = []; }
-    report = null; model = m; D = d; store(); if (w) merk(w); draw(); return true;
+    report = null; model = m; D = d; store(); if (w) merk([...weg.filter(istAlt), ...w]); draw(); return true;
   }
+  const ziehen = m => { const vor = drag.moved; drag.moved = true; if (set(m, false)) return true; drag.moved = vor; return false; };   // Abgelehnt heißt nicht bewegt, sonst entsteht ein leerer Rückgängig-Schritt
   function travel(from, to) {
     if (!from.length) return; const m = JSON.parse(from[from.length - 1]), d = E.derive(m); from.pop(); to.push(JSON.stringify(model)); model = m;
     sel = draft = picked = report = null; D = d; store(); draw();
@@ -2226,7 +2233,7 @@ summary { cursor: pointer; }
     const n = place(w, o, snapAlong(w, along)); if (sill !== undefined && o.kind === 'window') n.sill = sill;
     const others = w.ops.filter(q => q.id !== o.id); if (E.checkOpening(w, n, others, model.rules)) return;
     const old = model.ops.find(q => q.id === o.id); if (old.x === n.x && old.y === n.y && old.sill === n.sill && old.o === n.o) return;
-    drag.moved = true; set({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) }, false);
+    ziehen({ ...model, ops: model.ops.map(q => q.id === o.id ? n : q) });
   }
   function dragOwn(p) {
     const o = drag.own, dx = p.x - drag.p.x, dy = p.y - drag.p.y; if (!drag.moved && Math.hypot(dx, dy) * cam.k < 5) return; let n;
@@ -2236,7 +2243,7 @@ summary { cursor: pointer; }
       if (drag.grip) { const v = snapPt(p)[k]; if (drag.grip === 1 ? o[k + 2] - v < 300 : v - o[k + 1] < 300) return; n = { ...o, [k + drag.grip]: v }; }
       else { const q = snapPt({ x: o.x1 + dx, y: o.y1 + dy }), a = sn(h ? dx : dy); n = { ...o, [c + 1]: q[c], [c + 2]: q[c], [k + 1]: o[k + 1] + a, [k + 2]: o[k + 2] + a }; }
     }
-    if (JSON.stringify(n) === JSON.stringify(selOwn())) return; drag.moved = true; set(putOwn(n), false);
+    if (JSON.stringify(n) === JSON.stringify(selOwn())) return; ziehen(putOwn(n));
   }
   svg.addEventListener('pointermove', e => {
     const p = raw(e); mouse = tool === 'meas' ? snapFace(p) : tool === 'post' ? snapPost(p) : snapPt(p);
@@ -2246,8 +2253,8 @@ summary { cursor: pointer; }
     if (drag && drag.wall) {
       const w = drag.wall, d = w.o === 'h' ? p.y - drag.p.y : p.x - drag.p.x;
       if (!drag.moved && Math.abs(d) * cam.k < 5) return;
-      const m = E.moveLine(drag.base, w.o, w.c, w.n0, w.n1, sn(w.c + d)), to = m.movedTo ?? w.c; delete m.movedTo; drag.moved = true;
-      set(m, false); const n = D.walls.find(q => q.o === w.o && Math.abs(q.c - to) < 1 && Math.abs(q.n0 - w.n0) < 1); sel = n ? { wall: n.key } : null; if (n) wallKey = n.key; return draw();
+      const m = E.moveLine(drag.base, w.o, w.c, w.n0, w.n1, sn(w.c + d)), to = m.movedTo ?? w.c; delete m.movedTo;
+      if (!ziehen(m)) return; const n = D.walls.find(q => q.o === w.o && Math.abs(q.c - to) < 1 && Math.abs(q.n0 - w.n0) < 1); sel = n ? { wall: n.key } : null; if (n) wallKey = n.key; return draw();
     }
     if (tool === 'window' || tool === 'door') { const w = wallAt(p, 16); ghost = w ? makeGhost(w, w.o === 'h' ? p.x : p.y) : null; if (!hintT) ghost && ghost.err ? hint('Geht hier nicht: ' + ghost.err, true) : toolHint(); return drawPlan(); }
     if (tool !== 'sel') drawPlan(); else svg.style.cursor = ownAt(p) || wallAt(p) ? 'move' : 'default';
@@ -2327,10 +2334,10 @@ summary { cursor: pointer; }
   /* ---------- Gebäude ---------- */
   function drawBau() {
     const b = model.bau, eff = D.bau, names = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.name || v])), none = { '': 'Nicht gewählt' };
-    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
+    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`, alt = weg.filter(istAlt), neu = weg.filter(t => !istAlt(t));
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(weg.slice(0, 20).join('; '))}${weg.length > 20 ? ` und ${weg.length - 20} weitere` : ''}.<div class="row"><button data-do="gelesen">Gelesen</button>${altText === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}</div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${alt.map(t => `<p>${esc(t)}.</p>`).join('')}${neu.length ? `${neu.length === 1 ? 'Eine Angabe' : neu.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(neu.slice(0, 20).join('; '))}${neu.length > 20 ? ` und ${neu.length - 20} weitere` : ''}.` : ''}<div class="row">${altStand() === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}<button data-do="gelesen">${altText === null ? 'Gelesen' : 'Gelesen, alten Stand verwerfen'}</button></div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -2434,7 +2441,7 @@ summary { cursor: pointer; }
       + p.gruppen.map(g => { const k = g.key, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
   $('v-bau').addEventListener('click', e => {
-    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); draw(); } if (e.target.dataset.do === 'sichern' && altText !== null) download('Ständerwerk alter Stand.json', altText, 'application/json');
+    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); try { localStorage.setItem(KEY + '.gelesen', JSON.stringify(Aufbau.fremde(model))); } catch (e) { /* dann steht die Meldung beim nächsten Start noch einmal da */ } draw(); } if (e.target.dataset.do === 'sichern' && altStand() !== null) download('Ständerwerk alter Stand.json', altStand(), 'application/json');
   });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
@@ -2494,7 +2501,8 @@ summary { cursor: pointer; }
     if (k === 'holz') set({ ...model, rules: { ...model.rules, price: v || 0 } }); else {
       const preise = { ...model.preise }, l = bedarf().posten, p = l.find(q => q.key === k);
       if (v !== null) preise[k] = v; else if (p && p.gemeinsam) {   // geleert wird der gemeinsame Preis, außer ein sichtbarer Posten trägt ihn selbst
-        const b = l.find(q => q.key === p.basis); if (b) { flash(`Der Preis gilt gemeinsam mit „${b.name}“. Lösch ihn dort oder trag hier einen eigenen ein`); drawMat(); return $(id).focus(); } delete preise[p.basis];
+        const b = l.find(q => q.key === p.basis); if (b) { flash(`Der Preis gilt gemeinsam mit „${b.name}“. Lösch ihn dort oder trag hier einen eigenen ein`); drawMat(); return $(id).focus(); }
+        for (const q of l) if (q !== p && q.gemeinsam && q.basis === p.basis) preise[q.key] = preise[p.basis]; delete preise[p.basis];   // die anderen behalten ihn als eigenen
       } else delete preise[k];
       set({ ...model, preise });
     }
@@ -2612,7 +2620,7 @@ summary { cursor: pointer; }
       return set({ ...model, rules });
     }
     if (el.type === 'checkbox') return set({ ...model, rules: { ...model.rules, [k]: el.checked } });
-    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < E.STOCK[0] || v > E.STOCK[1])) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
+    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < E.STOCK[0] || v > E.STOCK[1])) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); if (a.length > E.STOCKMAX) return bad(`Höchstens ${E.STOCKMAX} Lagerlängen`); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
     const v = parse(el.value); if (!Number.isFinite(v)) return bad('Bitte eine Zahl eingeben');
     if (/^(beam|post)\./.test(k)) { if (v < 20 || v > 600) return bad('Erlaubt sind 20 bis 600'); const [a, f] = k.split('.'); defs[a] = { ...(a === 'beam' ? beamSize() : postSize()), [f]: v }; return; }
     if (k.startsWith('own.')) {
@@ -2661,7 +2669,7 @@ summary { cursor: pointer; }
     panel(); toolHint();
     if (view === 'bau') drawBau(); if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
     const op = k => model.ops.filter(o => o.kind === k).length;
-    $('status').innerHTML = `${gespeichert && altText === null ? '' : '<span style="color:var(--red)"><b>Autospeichern geht nicht</b>, bitte Datei speichern</span>'}<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
+    $('status').innerHTML = `${fussnote()}<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
   }
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -2670,10 +2678,13 @@ summary { cursor: pointer; }
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { altText = null; sel = picked = null; View3D.reframe(); set(E.blank(model.rules), true, []); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => {
+    if (altText !== null) { setView('bau'); return flash('Sichere zuerst den alten Stand oder drück „Gelesen“, sonst ist er verloren'); }
+    sel = picked = null; View3D.reframe(); set(E.blank(model.rules), true, []); setView('plan'); fit(); setTool('room');
+  };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), w = [...g.w, ...g.fremd]; sel = picked = null; View3D.reframe(); set(g.m, true, w); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'Die Datei lässt sich nicht berechnen, dein bisheriger Stand bleibt offen' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), w = [...g.w, ...g.fremd]; sel = picked = null; View3D.reframe(); set(g.m, true, w); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(`Datei nicht geöffnet: ${grund(err)}. Dein bisheriger Stand bleibt offen`); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -2699,9 +2710,11 @@ summary { cursor: pointer; }
   function beginn() {   // Gespeicherten Stand holen. Ist er unlesbar, bleibt eine Kopie im Browser, sonst überschriebe ihn die nächste Änderung
     let text = null, alt = []; try { text = localStorage.getItem(KEY); alt = JSON.parse(localStorage.getItem(KEY + '.weg')); } catch (e) { /* ohne Speicher oder ohne alte Meldung */ }
     alt = Array.isArray(alt) ? alt.filter(t => typeof t === 'string') : [];
-    if (text) try { const { m, w } = lies(text); D = E.derive(m); model = m; merk([...new Set([...alt, ...w])]); return; } catch (e) {
+    if (text) try { const { m, w, fremd } = lies(text); D = E.derive(m); model = m; let gelesen = [];   // unbekannte Baustoffe bleiben im Modell, deshalb nur melden, was noch nicht gelesen ist
+      try { gelesen = JSON.parse(localStorage.getItem(KEY + '.gelesen')) || []; } catch (e) { /* dann noch einmal melden */ }
+      merk([...new Set([...alt, ...w, ...fremd.filter(t => !gelesen.includes(t))])]); return; } catch (e) {
       let kopie = false; try { const da = localStorage.getItem(KEY + '.defekt'); if (da === null) localStorage.setItem(KEY + '.defekt', text); kopie = da === null || da === text; } catch (f) { /* kein Platz für die Kopie, die Meldung sagt es */ }
-      if (!kopie) altText = text; merk([...new Set([...alt, 'Der gespeicherte Stand war nicht lesbar, deshalb ist das Beispielhaus offen. ' + (kopie ? `Eine Kopie liegt im Browserspeicher unter ${KEY}.defekt` : 'Es gibt keine Kopie davon: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch')])]);
+      if (!kopie) altText = text; merk([`Dein gespeicherter Stand ließ sich nicht öffnen (${grund(e)}), deshalb ist das Beispielhaus offen. ` + (kopie ? 'Eine Kopie bleibt im Browser, du kannst sie hier als Datei sichern' : 'Er ist die einzige Fassung: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch'), ...alt.filter(t => !istAlt(t))]);
     }
     model = E.example(); D = E.derive(model);
   }

@@ -95,7 +95,8 @@ Gratsparren werden aufgerundet und an der Traufe nachgeschnitten.
 - Das Tool speichert von selbst im Browser. Geht das nicht, steht es unten in der Fußzeile: Dann die Datei selbst speichern.
 - Unsinnige oder unbekannte Werte aus einer Datei übernimmt das Tool nicht. Es nimmt den Startwert und nennt jede Stelle im Reiter „Gebäude“, bis du „Gelesen“ drückst.
 - Lässt sich eine Datei nicht lesen oder berechnen, bleibt dein bisheriger Stand offen.
-- Häuser über 100 m Länge oder mit sehr vielen verschiedenen Wandachsen lehnt das Tool ab, weil die Rechnung den Browser anhalten würde.
+- Lässt sich dein gespeicherter Stand beim Start nicht öffnen, steht im Reiter „Gebäude“ der Grund, und du kannst ihn dort als Datei sichern.
+- Häuser über 100 m Länge, über 3.600 m² oder mit sehr vielen Wandachsen oder sehr kleinen Platten lehnt das Tool ab, weil die Rechnung den Browser anhalten würde.
 
 ## Dateien
 `engine.js` Rechenkern ohne Oberfläche, `aufbau.js` Schichten, Fundamentmengen, Platten und Kosten, `laender.js` Länderwerte mit Quellen, `app.js` Oberfläche, `view3d.js` 3D, `index.html` und `style.css` Seite, `test.js` und `test-aufbau.js` Prüfungen (`node test.js`, `node test-aufbau.js`).
