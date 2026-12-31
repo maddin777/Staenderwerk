@@ -1,6 +1,6 @@
 /* Prüfungen für Gebäude, Schichten und Fundamente: node test-aufbau.js */
-require('./engine.js');
-const E = globalThis.Engine, assert = require('assert'), crypto = require('crypto');
+require('./engine.js'); require('./laender.js');
+const E = globalThis.Engine, L = globalThis.Laender, assert = require('assert'), crypto = require('crypto');
 let n = 0; const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
 const copy = m => JSON.parse(JSON.stringify(m));
 
@@ -89,5 +89,86 @@ test('„Neu“ leert Zeichnung und Gebäude, behält die Regeln', () => {
 });
 test('Wand verschieben und Optimieren behalten die Gebäudewahl', () => {
   const m = { ...E.example(), bau: { ...chosen } }; assert.deepStrictEqual(E.moveLine(m, 'v', 6000, 0, 7000, 6200).bau, chosen); assert.deepStrictEqual(E.optimize(m, 1).model.bau, chosen);
+});
+/* ---------- Länderwerte ----------
+   ABSCHRIFT ist ein zweites Mal aus den Quellen übertragen, nicht aus laender.js erzeugt. Wer einen Wert ändert,
+   liest die Quelle neu und ändert beide Stellen. „-“ = keine Anforderung laut Quelle. */
+const fs = require('fs'), THEMEN = ['u', 'offen', 'frost', 'holz', 'platte'], LISTEN = ['u', 'frost', 'holz', 'platte'];
+const NH = 'nicht hinterlegt', entries = () => Object.entries(L.WERTE).flatMap(([land, w]) => LISTEN.flatMap(t => w[t] === NH ? [] : w[t].map(e => [`${land} ${t}: ${e.fuer}`, t, e, land])));
+const KVH = '60: 100 120 140 160 180 200 220 240 | 80: 120 160 180 200 220 240 | 100: 100 160 200 240 | 120: 120 160 200 240 | 140: 140', OSB = '1250x2500 1250x2800 1250x3000 | 12 15 18';
+const ABSCHRIFT = {   // u: Geltung (Anfang), Art, Wand, Dach, Boden auf Erdreich, Boden über Außenluft
+  DE: { u: ['Neubau bis 50 m² Nutzfläche, beheizt auf mindestens 19 °C = max .24 .24 .3 .24', 'Neubau bis 50 m² Nutzfläche, kein Wohngebäude, beheizt auf 12 bis unter 19 °C = max .35 .35 - .35', 'Neubau über 50 m² Nutzfläche, Wohngebäude = ref .28 .2 .35 .28'], offen: /Nichtwohngebäude über 50 m²/, frost: NH, holz: [KVH], platte: [OSB] },
+  AT: { u: ['Neubau, Wohn- und Nichtwohngebäude, beheizt = max .35 .2 .4 .2'], offen: /^$/, frost: NH, holz: NH, platte: NH },
+  CH: { u: ['Neubau im Kanton Zug, Einzelbauteilnachweis, gegen außen oder bis 2 m im Erdreich = max .17 .17 .17 .17'], offen: /andere[rn]? Kanton/, frost: NH, holz: NH, platte: NH },
+  FR: { u: NH, offen: /^$/, frost: ['Größenordnung: gemäßigte Lage bis Gebirge = 500 900'], holz: ['45: ?'], platte: NH },
+  LU: { u: ['Neubau, Wohngebäude = max .28 .22 .36 .28', 'Anbau an ein Wohngebäude bis 80 m² ohne Nachweis für das ganze Gebäude = max .13 .11 .17 .13'], offen: /Nichtwohngebäude/, frost: NH, holz: NH, platte: NH },
+  BE: { u: ['Flandern: Neubau, beheizt = max .24 .24 .24 .24'], offen: /Wallonien und Brüssel/, frost: NH, holz: NH, platte: NH },
+  NL: { u: ['Neubau, beheizt, Mittelwert je Bauteilart = rc 4.7 6.3 3.7 6.3'], offen: /^$/, frost: NH, holz: NH, platte: NH },
+  DK: { u: ['Neubau, allgemeine Mindestanforderung = max .3 .2 .2 .2', 'Anbau, beheizt über 15 °C = max .15 .12 .1 .1', 'Anbau, beheizt auf 5 bis 15 °C = max .25 .15 .15 .15', 'Ferienhaus (sommerhus) = max .25 .15 .15 .15'], offen: /^$/, frost: ['unter beheizten Gebäuden = 900 900', 'unter frei stehenden Fundamenten = 1200 1200'], holz: NH, platte: NH },
+  PL: { u: ['alle Gebäude, beheizt auf mindestens 16 °C = max .2 .15 .3 .15', 'alle Gebäude, beheizt auf 8 bis unter 16 °C = max .45 .3 1.2 .3', 'alle Gebäude, beheizt auf unter 8 °C = max .9 .7 1.5 .7'], offen: /^$/, frost: ['je nach Zone I bis IV: 0,8 / 1,0 / 1,2 / 1,4 m = 800 1400'], holz: NH, platte: NH },
+  CZ: { u: ['Neubau, auf übliche Raumtemperatur beheizt = max .3 .24 .45 .24'], offen: /^$/, frost: ['üblicher Mindestwert = 800 800'], holz: NH, platte: NH }
+};
+const HERKUNFT = {   // erlaubte Fundstellen je Land und Thema; neue Quellen hier bewusst ergänzen
+  'DE u': ['www.gesetze-im-internet.de'], 'DE holz': ['www.holzbau-deutschland.de'], 'DE platte': ['www.sonaearauco.com'], 'AT u': ['www.oib.or.at'], 'CH u': ['bgs.zg.ch'], 'FR frost': ['qualiteconstruction.com'], 'FR holz': ['franceboisforet.fr'],
+  'LU u': ['data.legilux.public.lu'], 'BE u': ['www.vlaanderen.be'], 'NL u': ['www.iplo.nl'], 'DK u': ['bygningsreglementet.dk'], 'DK frost': ['www.bygningsreglementet.dk'], 'PL u': ['api.sejm.gov.pl'], 'PL frost': ['inzynierbudownictwa.pl'], 'CZ u': ['defektybudov.vstecb.cz'], 'CZ frost': ['geotechnika.fsv.cvut.cz']
+};
+test('Länderwerte: alle Werte, ihre Geltung und jedes „nicht hinterlegt“ stimmen mit der zweiten Abschrift überein', () => {
+  assert.strictEqual(L.NICHT, NH); assert.deepStrictEqual(Object.keys(L.WERTE), Object.keys(E.LAENDER)); assert.deepStrictEqual(Object.keys(ABSCHRIFT), Object.keys(E.LAENDER));
+  const s = v => v === null ? '-' : String(v).replace(/^0\./, '.'), text = {
+    u: e => `${e.fuer} = ${[e.art, s(e.wand), s(e.dach), s(e.boden), s(e.luft)].join(' ')}`, frost: e => `${e.fuer} = ${e.von} ${e.bis}`,
+    holz: e => Object.entries(e.querschnitte).map(([b, h]) => `${b}: ${h === null ? '?' : h.join(' ')}`).join(' | '), platte: e => `${e.formate.map(f => f.join('x')).join(' ')} | ${e.dicken.join(' ')}`
+  };
+  for (const [land, w] of Object.entries(L.WERTE)) {
+    assert.deepStrictEqual(Object.keys(w), THEMEN, land); assert(typeof w.offen === 'string' && ABSCHRIFT[land].offen.test(w.offen), `${land} offen: ${w.offen}`);
+    for (const t of LISTEN) assert.deepStrictEqual(w[t] === NH ? NH : w[t].map(text[t]), ABSCHRIFT[land][t], `${land} ${t}`);
+  }
+});
+test('Länderwerte: jeder Wert hat Geltung, Quelle, Adresse und Stand', () => {
+  const list = entries(); assert.strictEqual(list.length, 25);
+  for (const [k, t, e, land] of list) {
+    for (const f of ['fuer', 'quelle', 'stand', 'url', 'hinweis']) assert.strictEqual(typeof e[f], 'string', `${k}: ${f}`);
+    assert(e.fuer.length > 3 && e.quelle.length > 5, k); assert(/\b20[12]\d\b/.test(e.stand), `${k}: Stand ohne Jahr`); assert(!/erfahrung|schätz|vermut|circa|undefined|null|NaN/i.test([e.fuer, e.quelle, e.stand, e.hinweis].join(' ')), k);
+    assert(/^https?:$/.test(new URL(e.url).protocol) && (HERKUNFT[`${land} ${t}`] || []).includes(new URL(e.url).hostname), `${k}: ${e.url}`);
+  }
+  const all = (land, t, ...parts) => L.WERTE[land][t].forEach(e => parts.forEach(p => assert(e.hinweis.includes(p), `${land} ${t} ${e.fuer}: ${p}`)));
+  all('DE', 'platte', 'einzelnen Herstellers'); all('CH', 'u', 'Wärmebrücken', '0,25'); all('LU', 'u', 'Urfassung'); all('NL', 'u', '2,6', 'noch nicht beschlossen'); all('AT', 'u', '24 %', 'Bundesland'); all('PL', 'u', 'Kriechraum'); all('DK', 'frost', 'Üblicher Wert'); all('PL', 'frost', 'nicht die Norm selbst'); all('CZ', 'u', 'nicht die Norm selbst'); all('CZ', 'frost', 'nicht die Norm selbst');
+  assert(L.WERTE.LU.u[0].hinweis.includes('mal 0,8') && L.WERTE.DE.u.slice(0, 2).every(e => e.hinweis.includes('Vereinfachter Nachweis')));   // eigener und gemeinsamer Hinweis
+});
+test('Länderwerte: U-Wert, Rechenwert und Rc sind unverwechselbar benannt', () => {
+  assert.deepStrictEqual(L.ARTEN, { max: { name: 'Höchstwert', einheit: 'U in W/m²K' }, ref: { name: 'Rechenwert des Vergleichsgebäudes, keine Grenze je Bauteil', einheit: 'U in W/m²K' }, rc: { name: 'Mindestwert', einheit: 'Rc in m²K/W' } });
+});
+test('Anzeige der Länderwerte: richtige Spalten, Lücken und Hinweise sichtbar', () => {
+  const src = fs.readFileSync(__dirname + '/app.js', 'utf8').replace(/\r\n/g, '\n'), line = k => { const m = src.match(new RegExp(`^  const ${k} = .*$`, 'm')); assert(m, k); return m[0]; };
+  const fn = src.match(/^  function landHTML\(land\) \{[\s\S]*?^  \}$/m); assert(fn, 'landHTML');
+  const landHTML = new Function('E', 'Laender', `${['esc', 'num', 'mm', 'table'].map(line).join('\n')}\n${fn[0]}\nreturn landHTML;`)(E, L);
+  const plain = h => h.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(), cells = h => [...h.matchAll(/<tr>(.*?)<\/tr>/gs)].map(r => [...r[1].matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(c => plain(c[1])));
+  const de = v => v === null ? 'keine Anforderung' : v.toFixed(2).replace('.', ','), meter = v => (v / 1000).toFixed(1).replace('.', ',') + ' m';
+  for (const [land, w] of Object.entries(L.WERTE)) {
+    const h = landHTML(land), all = plain(h), [a, b] = h.split('<h3>Frosttiefe, Holz und Platten</h3>'); assert(all.includes(`Werte für ${E.LAENDER[land]}`) && !/undefined|NaN|\bnull\b|\[object/.test(all), land);
+    if (w.u === NH) assert(plain(a).endsWith(`Wärmeschutz ${NH}`), land);
+    else {
+      const [head, ...rows] = cells(a); assert.deepStrictEqual(head, ['Gilt für', 'Außenwand', 'Dach', 'Boden auf Erdreich', 'Boden über Außenluft', 'Bedeutung', 'Quelle und Stand']);
+      assert.deepStrictEqual(rows, w.u.map(e => [`${e.fuer} ${e.hinweis}`.trim(), de(e.wand), de(e.dach), de(e.boden), de(e.luft), `${L.ARTEN[e.art].name} ${L.ARTEN[e.art].einheit}`, `${e.quelle} ${e.stand}`]), land);
+      assert.strictEqual(plain(a).includes(`${NH} für: ${w.offen}.`), !!w.offen, land);
+    }
+    const rows = cells(b).slice(1); let i = 0;
+    for (const [t, name] of [['frost', 'Frostfreie Gründung'], ['holz', 'Übliche Holzmaße, mm'], ['platte', 'Übliche Plattenmaße, mm']]) {
+      if (w[t] === NH) { assert.deepStrictEqual(rows[i++], [name, NH, ''], `${land} ${t}`); continue; }
+      for (const e of w[t]) {
+        const r = rows[i++], tief = t === 'frost' ? (e.von === e.bis ? meter(e.von) : `${meter(e.von)} bis ${meter(e.bis)}`) : ''; assert.strictEqual(r[0], name); assert(r[1].startsWith(tief + (tief && ' ')) && r[1].endsWith(`${e.fuer} ${e.hinweis}`.trim()), `${land} ${t}: ${r[1]}`); assert.strictEqual(r[2], `${e.quelle} ${e.stand}`);
+        if (t === 'holz') for (const [m, hs] of Object.entries(e.querschnitte)) assert(r[1].includes(hs ? `${m} × ${hs.join(', ')}` : `${m} breit`), `${land} ${m}`);
+        if (t === 'platte') { for (const [x, y] of e.formate) assert(r[1].includes(`${x.toLocaleString('de-DE')} × ${y.toLocaleString('de-DE')}`)); assert(r[1].includes(`Dicke ${e.dicken.join(', ')} `)); }
+      }
+    }
+    assert.strictEqual(i, rows.length, land);
+  }
+});
+test('Länderwerte verändern keine Berechnung', () => {
+  const ref = E.derive(E.example());
+  for (const land of ['', ...Object.keys(E.LAENDER)]) { const d = E.derive({ ...E.example(), bau: { art: '', land, fundament: '' } }); assert.deepStrictEqual([d.pieces, d.q, d.issues], [ref.pieces, ref.q, ref.issues], land); }
+});
+test('laender.js ist in Seite und Weitergabe-Datei enthalten', () => {
+  const page = fs.readFileSync(__dirname + '/index.html', 'utf8'), at = f => page.indexOf(`<script src="${f}"></script>`);
+  assert(at('laender.js') > 0 && at('laender.js') < at('app.js')); assert(require('./build.js').html().includes('root.Laender ='));
 });
 console.log(`\n${n} Prüfungen bestanden`);

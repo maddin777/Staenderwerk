@@ -320,7 +320,19 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${b.land ? `<p class="note">Für ${E.LAENDER[b.land]} sind noch keine Werte hinterlegt.</p>` : ''}</div>`;
+      + `</div>${b.land ? landHTML(b.land) : ''}</div>`;
+  }
+  function landHTML(land) {   // Werte des Landes, jeder mit Quelle und Stand; fehlende stehen sichtbar als „nicht hinterlegt“
+    const L = Laender, w = L.WERTE[land], none = `<span class="none">${L.NICHT}</span>`;
+    const src = e => `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.quelle)}</a><small>${esc(e.stand)}</small>`, what = e => esc(e.fuer) + (e.hinweis ? `<small>${esc(e.hinweis)}</small>` : '');
+    const u = v => v === null ? 'keine Anforderung' : num(v, 2), m = v => num(v / 1000, v % 100 ? 2 : 1) + ' m', list = a => a.map(mm).join(', ');
+    const more = (name, v, text) => v === L.NICHT ? [[name, none, '']] : v.map(e => [name, text(e) + `<small>${what(e)}</small>`, src(e)]);
+    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. In die Berechnung gehen diese Werte noch nicht ein. Quellen gelesen am ${L.GELESEN}.</p>
+    <h3>Wärmeschutz</h3>${w.u === L.NICHT ? `<p>${none}</p>` : table(['Gilt für', '>Außenwand', '>Dach', '>Boden auf Erdreich', '>Boden über Außenluft', 'Bedeutung', 'Quelle und Stand'], w.u.map(e => [what(e), u(e.wand), u(e.dach), u(e.boden), u(e.luft), `${L.ARTEN[e.art].name}<small>${L.ARTEN[e.art].einheit}</small>`, src(e)])) + (w.offen ? `<p>${none} für: ${esc(w.offen)}.</p>` : '')}
+    <h3>Frosttiefe, Holz und Platten</h3>${table(['Thema', 'Angabe', 'Quelle und Stand'], [
+      ...more('Frostfreie Gründung', w.frost, e => e.von === e.bis ? m(e.von) : `${m(e.von)} bis ${m(e.bis)}`),
+      ...more('Übliche Holzmaße, mm', w.holz, e => Object.entries(e.querschnitte).map(([b, h]) => h ? `${b} × ${list(h)}` : `${b} breit`).join('<br>')),
+      ...more('Übliche Plattenmaße, mm', w.platte, e => e.formate.map(f => f.map(mm).join(' × ')).join('<br>') + `<br>Dicke ${list(e.dicken)}`)])}`;
   }
   $('v-bau').addEventListener('change', e => { const k = e.target.dataset.k; if (!k || !(k in E.BAU)) return; set({ ...model, bau: { ...model.bau, [k]: e.target.value } }); $('f-' + k).focus(); });
 

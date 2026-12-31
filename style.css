@@ -95,6 +95,9 @@ table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nu
 th { text-align: left; font-weight: 600; font-size: 14px; border-bottom: 1px solid var(--ink); }
 th, td { padding: 5px 14px 5px 0; vertical-align: top; }
 td { border-bottom: 1px solid var(--line); }
+td small { display: block; color: var(--mute); font-size: 13px; max-width: 48ch; }
+td small small { font-size: inherit; }
+.none { color: var(--mute); font-style: italic; }
 .r { text-align: right; }
 .wallnav { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 14px; }
 .wallnav button { border-color: var(--line); }
