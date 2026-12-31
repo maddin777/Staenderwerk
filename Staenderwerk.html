@@ -115,6 +115,9 @@ td .k { display: block; white-space: nowrap; }
 td .k + .k { margin-top: 4px; }
 .sheet h4 { font-size: 15px; margin: 20px 0 2px; }
 details { margin: 12px 0; }
+.tafeln { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px 22px; align-items: end; margin: 10px 0 18px; }
+.tafeln.klein { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.tafeln figure { margin: 0; min-width: 0; } .tafeln svg { width: 100%; max-height: 300px; display: block; } .tafeln figcaption { font-size: 13px; color: var(--mute); margin-top: 5px; }
 summary { cursor: pointer; }
 .r { text-align: right; }
 .wallnav { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 14px; }
@@ -781,7 +784,7 @@ summary { cursor: pointer; }
       if (side[0] === 'l') longBeam('Mittelpfette', [t, R.h4], walm ? w : 0, walm ? L - w : L, b, z);
       else longBeam('Mittelpfette', [t, R.h4], w + t / 2, S - w - t / 2, b, z, true);
     }
-    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
+    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th, alongX: G.alongX }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
   }
 
   /* ---------- Zuschnitt und Einkauf ---------- */
@@ -1042,13 +1045,13 @@ summary { cursor: pointer; }
   /* ---------- Flächen der Gebäudehülle (m²) ----------
      An den Ecken ist die Außenseite länger und die Raumseite kürzer als das Ständerwerk, deshalb drei Flächen je Wand.
      Öffnungen sind überall abgezogen. Wandstücke, die an keinen Raum grenzen, zählen nicht mit und stehen in frei (m). */
-  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb
+  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y, Lage) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb, Lage = Linie c von s0 bis s1, dir = Seite nach außen
     const all = [...plus, ...minus], xs = uniq(all.flatMap(r => [r[0], r[2]])), ys = uniq(all.flatMap(r => [r[1], r[3]])), inn = (r, x, y) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
     const on = (x, y) => plus.some(r => inn(r, x, y)) && !minus.some(r => inn(r, x, y));
     for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
       const [a, b, c, d] = [xs[i], xs[i + 1], ys[j], ys[j + 1]], x = (a + b) / 2, y = (c + d) / 2; if (!on(x, y)) continue;
       const near = (k, l) => [l ? x : k < 0 ? (xs[i - 1] + a) / 2 : (b + xs[i + 2]) / 2, l ? (l < 0 ? (ys[j - 1] + c) / 2 : (d + ys[j + 2]) / 2) : y];
-      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y); }
+      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y, l ? { o: 'h', c: l < 0 ? c : d, s0: a, s1: b, dir: l } : { o: 'v', c: k < 0 ? a : b, s0: c, s1: d, dir: k }); }
     }
   }
   function hull(R, walls, rooms, slabRects, roofInfo) {
@@ -1257,7 +1260,7 @@ summary { cursor: pointer; }
     return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -1402,25 +1405,25 @@ summary { cursor: pointer; }
   const KN = 1000 / 9.81;   // kN/m³ -> kg/m³
   const holz = { lam: [0.13, 'trd'], rho: [420, 'kvh'], mu: [[40, 40], 'kvh'] };
   const STOFFE = {
-    gipskarton: { name: 'Gipskartonplatte', d: 12.5, lam: [0.25, 'rigips'], rho: [680, 'rigips'], mu: [[4, 10], 'rigips'] },
+    gipskarton: { name: 'Gipskartonplatte', platte: true, d: 12.5, lam: [0.25, 'rigips'], rho: [680, 'rigips'], mu: [[4, 10], 'rigips'] },
     profilholz: { name: 'Profilholz', d: 20, ...holz },
     dielen: { name: 'Holzdielen', d: 20, ...holz },
     eps: { name: 'EPS-Dämmplatte', d: 100, lam: [0.040, 'eps'], rho: [30, 'eps'], mu: [[20, 100], 'eps'] },
-    osb: { name: 'OSB-Platte', d: 15, lam: [0.13, 'trd'], rho: [650, 'trd'], mu: [[30, 50], 'mu'] },
-    sperrholz: { name: 'Nadelsperrholz', d: 15, lam: [0.13, 'trd'], rho: [5 * KN, 'ec1'], mu: null },
-    spanplatte: { name: 'Spanplatte', d: 16, lam: [0.18, 'trd'], rho: [8 * KN, 'ec1'], mu: null },
+    osb: { name: 'OSB-Platte', platte: true, d: 15, lam: [0.13, 'trd'], rho: [650, 'trd'], mu: [[30, 50], 'mu'] },
+    sperrholz: { name: 'Nadelsperrholz', platte: true, d: 15, lam: [0.13, 'trd'], rho: [5 * KN, 'ec1'], mu: null },
+    spanplatte: { name: 'Spanplatte', platte: true, d: 16, lam: [0.18, 'trd'], rho: [8 * KN, 'ec1'], mu: null },
     dampfbremse: { name: 'Dampfbremse', folie: true, sd: 2 },   // sd ist eine Annahme ohne Quelle und wird so angezeigt
     glaswolle: { name: 'Glaswolle', daemm: true, lam: [0.040, 'glaswolle'], rho: [40, 'glaswolle'], mu: [[1, 2], 'glaswolle'] },
     steinwolle: { name: 'Steinwolle', daemm: true, lam: [0.045, 'steinwolle'], rho: null, mu: [[1, 2], 'steinwolle'] },
     zellulose: { name: 'Zellulose', daemm: true, lam: [0.040, 'zellulose'], rho: [60, 'zellulose'], mu: [[1, 2], 'zellulose'] },
     holzfasermatte: { name: 'Holzfasermatte', daemm: true, lam: [0.052, 'holzfaser'], rho: [55, 'holzfaser'], mu: [[1, 3], 'holzfaser'] },
     hanf: { name: 'Hanfmatte', daemm: true, lam: [0.048, 'hanf'], rho: [90, 'hanf'], mu: [[1, 2], 'hanf'] },
-    holzfaserplatte: { name: 'Holzfaserplatte', d: 40, lam: [0.052, 'holzfaser'], rho: [270, 'holzfaser'], mu: [[2, 5], 'holzfaser'] },
-    zementplatte: { name: 'Zementgebundene Platte', d: 16, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    holzfaserplatte: { name: 'Holzfaserplatte', platte: true, d: 40, lam: [0.052, 'holzfaser'], rho: [270, 'holzfaser'], mu: [[2, 5], 'holzfaser'] },
+    zementplatte: { name: 'Zementgebundene Platte', platte: true, d: 16, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
     schalung: { name: 'Holzschalung', d: 24, ...holz },
     holzluft: { name: 'Holzfassade, hinterlüftet', d: 20, luft: true, ...holz },
     holzdirekt: { name: 'Holzfassade ohne Hinterlüftung', d: 20, ...holz },
-    zementluft: { name: 'Zementplatten, hinterlüftet', d: 12, luft: true, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    zementluft: { name: 'Zementplatten, hinterlüftet', platte: true, d: 12, luft: true, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
     putz: { name: 'Kalkputz auf Putzträgerplatte', d: 10, lam: [1.20, 'trd'], rho: [1600, 'trd'], mu: [[15, 35], 'mu'] },
     ziegel: { name: 'Dachziegel mit Lattung', flach: true, luft: true, kg: [0.55 * KN, 'ziegel'] },
     blech: { name: 'Blechdach, hinterlüftet', flach: true, luft: true, kg: null },
@@ -1512,7 +1515,7 @@ summary { cursor: pointer; }
 
     // Flächen und Gewicht
     for (const e of da) {
-      const i = list.indexOf(e); e.flaeche = i < i0 ? F.innen : i > i0 ? aussenF : F.gefach * (1 - f);
+      const i = list.indexOf(e); e.flaeche = teil === 'boden' && e.platz === 'platteInnen' ? D.boden.flaeche : i < i0 ? F.innen : i > i0 ? aussenF : F.gefach * (1 - f);
       if (e.mass === null) fehlt.push(e.m.name); else e.kg = e.mass * e.flaeche;
     }
     const hoelzer = !wand ? D.pieces.filter(p => p.wall === { dach: 'Dach', boden: 'Boden', decke: 'Decke' }[teil]) : D.walls.filter(w => w.cls === 'ext').flatMap(w => w.pieces), kgHolz = hoelzer.reduce((a, p) => a + p.sec[0] * p.sec[1] * p.len / 1e9, 0) * holz.rho[0];
@@ -1591,7 +1594,123 @@ summary { cursor: pointer; }
     return { art: F.art, masse: { ...g, tiefe: t.mm }, von: t.von, ...m, frost, leer: !(F.platte.length || F.streifen.length || F.fuesse.length) };
   }
 
-  root.Aufbau = { GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
+  /* ---------- Plattenplan ----------
+     Jede Fläche wird in Reihen mit ganzen Platten belegt, Fugen liegen auf dem Raster der Hölzer dahinter. Öffnungen und Schrägen werden aus den
+     Platten geschnitten, der Ausschnitt ist Verschnitt. Reste gehen in andere Teile derselben Platte. u läuft in der Fläche nach rechts, v nach oben. */
+  function seiten(model, D) {
+    const E = root.Engine, R = model.rules, H = R.height, out = [], rects = D.walls.map(E.wallRect), da = (plus, minus) => plus.length > 0 && E.area(plus, minus) > 1;
+    const wand = (teil, plus, minus, raum) => {   // Wandflächen aus den Kanten des Grundrisses; raum: die Fläche ist der Raum, man sieht von innen darauf
+      const runs = [];
+      E.edges(plus, minus, (l, x, y, k) => runs.push({ ...k, int: raum && !D.walls.some((w, i) => { const c = rects[i]; return w.cls === 'ext' && x > c[0] && x < c[2] && y > c[1] && y < c[3]; }) }));
+      runs.sort((p, q) => (p.o < q.o ? -1 : p.o > q.o ? 1 : 0) || p.c - q.c || p.dir - q.dir || p.int - q.int || p.s0 - q.s0);
+      const list = []; for (const r of runs) { const l = list[list.length - 1]; if (l && l.o === r.o && Math.abs(l.c - r.c) < 0.2 && l.dir === r.dir && l.int === r.int && Math.abs(l.s1 - r.s0) < 0.2) l.s1 = r.s1; else list.push({ ...r }); }
+      for (const f of list) {
+        const len = f.s1 - f.s0, an = D.walls.filter(w => w.o === f.o && Math.abs(Math.abs(w.c - f.c) - w.depth / 2) < 0.3 && Math.min(w.a1, f.s1) - Math.max(w.a0, f.s0) > 0.1).sort((p, q) => Math.min(q.a1, f.s1) - Math.max(q.a0, f.s0) - Math.min(p.a1, f.s1) + Math.max(p.a0, f.s0));
+        const n = f.dir * (raum ? -1 : 1), flip = (f.o === 'h' ? -1 : 1) * n > 0, um = s => flip ? f.s1 - s : s - f.s0, loch = [], raster = [];
+        for (const w of an) for (const p of w.good) { const m = E.opPos(p), u = [um(Math.max(f.s0, m - p.w / 2)), um(Math.min(f.s1, m + p.w / 2))].sort((x, y) => x - y), z = p.kind === 'door' ? 0 : p.sill; if (u[1] - u[0] > 0.1) loch.push([u[0], z, u[1], z + p.h]); }
+        if (an[0]) for (let s = an[0].a0 + Math.ceil((f.s0 - an[0].a0) / R.cc) * R.cc; s <= f.s1; s += R.cc) raster.push(um(s));
+        out.push({ teil: f.int ? 'innenwand' : teil, name: an.length ? an.map(w => w.id).join(', ') : 'Wandende', blick: 'von ' + (f.o === 'h' ? (n > 0 ? 'Süden' : 'Norden') : n > 0 ? 'Osten' : 'Westen') + ' gesehen', b: len, h: H, plus: [[0, 0, len, H]], minus: loch, raster: raster.sort((p, q) => p - q), steht: true, lage: { o: f.o, c: f.c, s0: f.s0, s1: f.s1, n, flip } });   // n: Seite, zu der die Fläche zeigt
+      }
+    };
+    wand('wandAussen', D.slabRects, [], false); for (const r of D.rooms) wand('wandInnen', r.cells, rects, true);
+    const flach = (teil, name, plus, minus, quer, raster) => {   // liegende Flächen; quer: die Platten liegen mit der langen Seite nach unten statt nach rechts
+      if (!da(plus, minus)) return; const x0 = Math.min(...plus.map(r => r[0])), y0 = Math.min(...plus.map(r => r[1])), x1 = Math.max(...plus.map(r => r[2])), y1 = Math.max(...plus.map(r => r[3]));
+      const um = quer ? r => [r[1] - y0, r[0] - x0, r[3] - y0, r[2] - x0] : r => [r[0] - x0, r[1] - y0, r[2] - x0, r[3] - y0];
+      out.push({ teil, name, blick: 'von oben gesehen, wie im Grundriss', b: quer ? y1 - y0 : x1 - x0, h: quer ? x1 - x0 : y1 - y0, plus: plus.map(um), minus: minus.map(um), raster: raster ? raster.map(v => v - (quer ? y0 : x0)).filter(v => v > 0).sort((p, q) => p - q) : null, versatz: true, quer });
+    };
+    const lang = l => Math.max(...l.map(r => r[3])) - Math.min(...l.map(r => r[1])) > Math.max(...l.map(r => r[2])) - Math.min(...l.map(r => r[0]));
+    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], lang(D.slabRects), null); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], lang(D.slabRects), null); }
+    D.rooms.forEach((r, i) => {
+      const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
+      if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
+      if (D.decke) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null); }
+    });
+    if (D.roofInfo) {   // Dachflächen in ihrer wahren Größe, v von der Traufe zum First
+      const { type, L, S, th, alongX: X } = D.roofInfo.geo, ov = D.roofInfo.overhang, cos = Math.cos(th), [x0, y0] = D.foot;
+      const achsen = (laengs, seite) => D.roofInfo.pieces.filter(p => /^(Sparren|Schifter|Dachbalken)$/.test(p.role)).map(p => { const lx = X ? 0 : 1, a = p.roof.c[lx] - (X ? x0 : y0), s = p.roof.c[1 - lx] - (X ? y0 : x0), d = Math.abs(p.roof.dir[lx]) > 0.5; return d ? { laengs: false, u: s, seite: a < L / 2 ? 0 : 1 } : { laengs: true, u: a, seite: s < S / 2 ? 0 : 1 }; }).filter(p => p.laengs === laengs && (seite === null || p.seite === seite)).map(p => p.u);
+      for (const [teil, l, s, o, d] of [['dachAussen', L, S, ov, 0], ['dachInnen', L - 2 * R.extDepth, S - 2 * R.extDepth, 0, R.extDepth]]) {
+        if (!(l > 0 && s > 0)) continue; const side = type === 'walm' ? o : 0, add = (name, b, h, poly, laengs, seite) => {   // seite 0 schaut nach Norden oder Westen, 1 nach Süden oder Osten
+          const himmel = seite === null ? '' : (laengs ? X : !X) ? ['Norden', 'Süden'][seite] : ['Westen', 'Osten'][seite], flip = (himmel === 'Norden' || himmel === 'Osten') !== (teil === 'dachInnen');
+          out.push({ teil, name: name + (himmel ? ' nach ' + himmel : ''), blick: seite === null ? 'von oben gesehen, links ist ' + (X ? 'Westen' : 'Norden') : teil === 'dachInnen' ? 'von innen gesehen' : 'von außen gesehen', auf: true, b, h, ...(poly ? { poly } : { plus: [[0, 0, b, h]], minus: [] }), raster: [...new Set(achsen(laengs, seite).map(v => v - d + side).map(v => Math.round((flip && seite !== null ? b - v : v) * 10) / 10))].filter(v => v > 0 && v < b).sort((p, q) => p - q), versatz: true });
+        };
+        if (type === 'pult' || type === 'flach') add('Dachfläche', l, (s + 2 * o) / cos, null, true, null);
+        else if (type === 'sattel') for (const i of [0, 1]) add('Dachseite', l, (s / 2 + o) / cos, null, true, i);
+        else { const h = s / 2 + o, trapez = b => [[0, 0], [b, 0], [b - h, h / cos], ...(b - 2 * h > 0.1 ? [[h, h / cos]] : [])]; for (const i of [0, 1]) add('Dachseite', l + 2 * o, h / cos, trapez(l + 2 * o), true, i); for (const i of [0, 1]) add('Walm', s + 2 * o, h / cos, trapez(s + 2 * o), false, i); }
+      }
+    }
+    return out;
+  }
+  function teileIn(f, z) {   // Teile der Fläche f in der Zelle z = [u0, v0, u1, v1]; getrennte Stücke einzeln
+    if (f.poly) {
+      let p = f.poly; const cut = (k, w, s) => { const o = []; p.forEach((a, i) => { const b = p[(i + 1) % p.length], ia = s * (a[k] - w) >= -1e-9, ib = s * (b[k] - w) >= -1e-9; if (ia) o.push(a); if (ia !== ib) { const t = (w - a[k]) / (b[k] - a[k]); o.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); } }); p = o; };
+      cut(0, z[0], 1); cut(0, z[2], -1); cut(1, z[1], 1); cut(1, z[3], -1); if (p.length < 3) return [];
+      const A = Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2, u = p.map(a => a[0]), v = p.map(a => a[1]); return A > 1 ? [{ box: [Math.min(...u), Math.min(...v), Math.max(...u), Math.max(...v)], A, poly: p }] : [];
+    }
+    // Kanten, die nur durch Rundung um bis zu 0,2 mm auseinanderliegen, zählen als eine: sonst trennt ein Spalt die Platte
+    const linien = (a, b, l) => { const o = [a]; for (const v of l.filter(v => v > a + 0.2 && v < b - 0.2).sort((p, q) => p - q)) if (v - o[o.length - 1] > 0.2) o.push(v); o.push(b); return o; };
+    const all = [...f.plus, ...f.minus], us = linien(z[0], z[2], all.flatMap(r => [r[0], r[2]])), vs = linien(z[1], z[3], all.flatMap(r => [r[1], r[3]]));
+    const inn = (r, x, y) => x > r[0] && x < r[2] && y > r[1] && y < r[3], on = us.slice(1).map((u1, i) => vs.slice(1).map((v1, j) => { const x = (us[i] + u1) / 2, y = (vs[j] + v1) / 2; return f.plus.some(r => inn(r, x, y)) && !f.minus.some(r => inn(r, x, y)); })), out = [];
+    for (let i = 0; i < on.length; i++) for (let j = 0; j < on[i].length; j++) if (on[i][j]) {
+      const stack = [[i, j]], rects = []; on[i][j] = false;
+      while (stack.length) { const [a, b] = stack.pop(); rects.push([us[a], vs[b], us[a + 1], vs[b + 1]]); for (const [c, d] of [[a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1]]) if (on[c] && on[c][d]) { on[c][d] = false; stack.push([c, d]); } }
+      out.push({ box: [Math.min(...rects.map(r => r[0])), Math.min(...rects.map(r => r[1])), Math.max(...rects.map(r => r[2])), Math.max(...rects.map(r => r[3]))], A: rects.reduce((s, r) => s + (r[2] - r[0]) * (r[3] - r[1]), 0), rects });
+    }
+    return out;
+  }
+  function form(f, t) {   // Form eines Teils auf der stehenden Platte: b von links, l von unten. Beim Drehen in die Lage der Fläche wird nichts gespiegelt
+    const [u0, v0, u1, v1] = t.box, S = f.steht ? (u, v) => [u - u0, v - v0] : f.auf || f.quer ? (u, v) => [v1 - v, u - u0] : (u, v) => [v - v0, u - u0], r = v => Math.round(v * 10) / 10 + 0;
+    const R = q => { const [a, b] = [S(q[0], q[1]), S(q[2], q[3])]; return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])].map(r); };
+    if (t.poly) return { ecken: t.poly.map(p => S(...p).map(r)) };
+    const aus = f.minus.map(q => [Math.max(q[0], u0), Math.max(q[1], v0), Math.min(q[2], u1), Math.min(q[3], v1)]).filter(q => q[2] - q[0] > 0.15 && q[3] - q[1] > 0.15), fehlt = (u1 - u0) * (v1 - v0) - t.A;
+    return { aus: aus.map(R).sort((p, q) => p[0] - q[0] || p[1] - q[1]), genau: Math.abs(root.Engine.area(aus) - fehlt) < 200, teile: t.rects.map(R).sort((p, q) => p[0] - q[0] || p[1] - q[1]) };
+  }
+  function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
+    const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0;
+    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) for (let u = 0, first = true; u < f.b - 0.15; first = false) {
+      const max = first && f.versatz && n % 2 ? A / 2 : A; let e = Math.min(u + max, f.b);
+      if (e < f.b - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
+      for (const t of teileIn(f, [u, v, e, Math.min(v + B, f.h)])) { const x = Math.min(A, t.box[2] - t.box[0]), y = Math.min(B, t.box[3] - t.box[1]); teile.push({ ...t, flaeche: f, b: f.steht ? x : y, l: f.steht ? y : x, form: form(f, t) }); }
+      u = e;
+    }
+    return { teile, frei };
+  }
+  function zuschneiden(teile, W, H, kerf) {   // Teile auf Platten verteilen: große zuerst, jedes in den Rest, in dem am wenigsten übrig bleibt; geschnitten wird immer durch
+    const platten = [], frei = [], leg = (r, t) => {
+      platten[r.n].push({ t, x: r.x, y: r.y }); const w = r.w - t.b - kerf, h = r.h - t.l - kerf, quer = w * r.h < r.w * h;   // der größere Rest bleibt am Stück
+      if (w > 1) frei.push({ n: r.n, x: r.x + t.b + kerf, y: r.y, w, h: quer ? t.l : r.h }); if (h > 1) frei.push({ n: r.n, x: r.x, y: r.y + t.l + kerf, w: quer ? r.w : t.b, h });
+    };
+    for (const t of [...teile].sort((p, q) => q.l * q.b - p.l * p.b || q.l - p.l)) {
+      let best = -1, rest = Infinity; frei.forEach((r, i) => { if (t.b <= r.w + 0.05 && t.l <= r.h + 0.05) { const s = Math.min(r.w - t.b, r.h - t.l); if (s < rest) { rest = s; best = i; } } });
+      if (best < 0) { platten.push([]); leg({ n: platten.length - 1, x: 0, y: 0, w: W, h: H }, t); } else leg(frei.splice(best, 1)[0], t);
+    }
+    return platten;
+  }
+  const ORTE = { wandAussen: ['wand', ['platteAussen', 'fassade'], 'Außenwand außen'], wandInnen: ['wand', ['innen', 'platteInnen'], 'Außenwand innen'], innenwand: ['wand', ['innen'], 'Innenwände, beide Seiten'], dachAussen: ['dach', ['platteAussen'], 'Dach außen'], dachInnen: ['dach', ['innen', 'platteInnen'], 'Dach innen'],
+    decke: ['decke', ['innen', 'platteAussen'], 'Decke'], bodenOben: ['boden', ['platteInnen'], 'Holzboden oben'], bodenUnten: ['boden', ['platteAussen'], 'Holzboden unten'], fussboden: ['platte', ['platteInnen'], 'Fußboden'] };
+  function plattenplan(model, D) {
+    const R = model.rules, W = R.panelW, H = R.panelH, gruppen = new Map(), lagen = {}, hinweise = []; if (!(W > 0 && H > 0)) return { gruppen: [], hinweise, W, H };
+    for (const f of seiten(model, D)) {
+      const [teil, plaetze, ort] = ORTE[f.teil], list = lagen[teil] || (lagen[teil] = schichten(model, teil)); let bel = null;
+      for (const p of plaetze) {
+        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; bel = bel || belegen(f, W, H); const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
+        if (!gruppen.has(key)) gruppen.set(key, { stoff: e.stoff, name: e.m.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
+        const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); g.frei += bel.frei;
+      }
+    }
+    const list = [...gruppen.values()].map((g, i) => {
+      const art = new Map(), rund = v => Math.round(v * 10) / 10; g.zeichen = String.fromCharCode(65 + i % 26) + (i > 25 ? Math.floor(i / 26) : '');
+      for (const t of g.teile) { t.voll = t.A > t.b * t.l - 100; const k = [rund(t.b), rund(t.l), t.voll ? 'r' : (t.form.ecken || t.form.teile).map(p => p.map(Math.round)).sort().join('/')].join('x'); if (!art.has(k)) art.set(k, { b: rund(t.b), l: rund(t.l), voll: t.voll, form: t.form, n: 0, teile: [] }); const a = art.get(k); a.n++; a.teile.push(t); }
+      const pos = [...art.values()].sort((p, q) => q.b * q.l - p.b * p.l || q.l - p.l || q.voll - p.voll); pos.forEach((p, k) => { p.pos = g.zeichen + (k + 1); p.teile.forEach(t => { t.pos = p.pos; }); });
+      const platten = zuschneiden(g.teile, W, H, R.kerf), netto = g.teile.reduce((a, t) => a + t.A, 0) / 1e6, brutto = platten.length * W * H / 1e6;
+      return { ...g, orte: [...g.orte.values()], pos, platten, stueck: platten.length, netto, brutto, verschnitt: brutto - netto };
+    });
+    const mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), wand = list.some(g => g.orte.some(o => o.flaechen.some(q => q.f.steht))), rest = R.height % H;
+    if (wand && R.height > H + 0.5 && rest > 0.5 && rest < 400) hinweise.push(`Die Wand ist ${mm(R.height)} mm hoch, die Platte ${mm(H)} mm lang: Oben bleibt ein Streifen von ${mm(rest)} mm. Längere Platten sparen ihn. Die Fuge braucht ein Holz dahinter`);
+    const ohne = list.reduce((a, g) => a + g.frei, 0); if (ohne) hinweise.push(`${ohne === 1 ? 'Eine Fuge liegt' : ohne + ' Fugen liegen'} nicht auf einem Holz, weil der Abstand der Hölzer größer ist als die Platte`);
+    return { gruppen: list, hinweise, W, H };
+  }
+
+  root.Aufbau = { seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -2065,7 +2184,7 @@ summary { cursor: pointer; }
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -2135,6 +2254,41 @@ summary { cursor: pointer; }
     if (t === '') delete balken[k]; else if (!l) balken[k] = t; else { const v = parse(t); if (!Number.isFinite(v) || v < l[0] || v > l[1]) { flash(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])}`); drawBau(); return $(id).focus(); } balken[k] = v; }
     set({ ...model, balken }); const f = $(id); if (f) f.focus();
   });
+  /* Plattenplan: Übersicht, je Platte Verlegung, Teile und Zuschnitt. Der Inhalt entsteht erst beim Aufklappen, im Druck immer. */
+  let planVon = null, plan = null; const offen = new Set(), platten = () => { if (planVon !== D) { planVon = D; plan = Aufbau.plattenplan(model, D); } return plan; };
+  function flaecheSVG(q) {   // eine belegte Fläche: Wand und Dach von unten nach oben, Boden und Decke wie im Grundriss
+    const f = q.f, hoch = f.steht || f.auf, W = f.quer ? f.h : f.b, H = f.quer ? f.b : f.h, P = hoch ? (u, v) => [u, H - v] : f.quer ? (u, v) => [v, u] : (u, v) => [u, v], fs = Math.max(W, H * 1.4) / 30, r1 = v => Math.round(v * 10) / 10, pt = (u, v) => P(u, v).map(r1).join(' ');
+    const s = q.teile.map(t => {
+      const fill = t.voll && t.b * t.l > plan.W * plan.H - 1000 ? '#e8c08a' : '#f6e6cb'; let form, mitte = [(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2, t.box[2] - t.box[0], t.box[3] - t.box[1]];
+      if (t.poly) { form = `<path d="M${t.poly.map(a => pt(...a)).join('L')}Z" fill="${fill}" stroke="${INK}" stroke-width="${r1(fs / 14)}"/>`; const n = t.poly.length; mitte = [t.poly.reduce((a, p) => a + p[0], 0) / n, t.poly.reduce((a, p) => a + p[1], 0) / n, mitte[2] / 2, mitte[3] / 2]; }
+      else { let d = ''; E.edges(t.rects, [], (l, x, y, k) => { d += k.o === 'h' ? `M${pt(k.s0, k.c)}L${pt(k.s1, k.c)}` : `M${pt(k.c, k.s0)}L${pt(k.c, k.s1)}`; }); form = `<path d="${t.rects.map(r => `M${pt(r[0], r[1])}L${pt(r[2], r[1])}L${pt(r[2], r[3])}L${pt(r[0], r[3])}Z`).join('')}" fill="${fill}"/><path d="${d}" stroke="${INK}" stroke-width="${r1(fs / 14)}" fill="none"/>`; if (t.rects.length > 1) { const g = t.rects.reduce((a, r) => (r[2] - r[0]) * (r[3] - r[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? r : a); mitte = [(g[0] + g[2]) / 2, (g[1] + g[3]) / 2, g[2] - g[0], g[3] - g[1]]; } }
+      const [x, y] = P(mitte[0], mitte[1]), bw = f.quer ? mitte[3] : mitte[2], bh = f.quer ? mitte[2] : mitte[3], g = Math.min(fs, bw / (t.pos.length * 0.62), bh * 0.95);
+      return form + (g > fs * 0.3 ? `<text x="${r1(x)}" y="${r1(y + g * 0.36)}" font-size="${r1(g)}" text-anchor="middle" fill="${INK}">${t.pos}</text>` : '');
+    }).join('');
+    return `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="${-r1(fs / 4)} ${-r1(fs / 4)} ${r1(W + fs / 2)} ${r1(H + fs / 2)}" role="img" aria-label="Plattenverlegung ${esc(f.name)}, ${f.blick}">${s}</svg><figcaption><b>${esc(f.name)}</b>, ${mm(Math.round(W))} × ${mm(Math.round(H))} mm, ${f.blick}</figcaption></figure>`;
+  }
+  function schnittSVG(b, n) {   // eine Platte liegend: Länge nach rechts, Breite nach unten
+    const W = plan.H, H = plan.W, fs = W / 20;
+    return `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 ${W + 20} ${H + 20}" role="img" aria-label="Zuschnitt einer Platte"><rect width="${W}" height="${H}" fill="#dddbd5" stroke="${INK}" stroke-width="8"/>${b.map(({ t, x, y }) => { const g = Math.min(fs, t.l / (t.pos.length * 0.62), t.b * 0.95), lang = `${mm(Math.round(t.l))} × ${mm(Math.round(t.b))}`, zwei = t.b > g * 2.3 && t.l > lang.length * g * 0.45; return `<rect x="${y}" y="${x}" width="${t.l}" height="${t.b}" fill="#f6e6cb" stroke="${INK}" stroke-width="6"/>${t.voll ? '' : t.form.ecken ? `<path d="M${y} ${x}h${t.l}v${t.b}h${-t.l}ZM${t.form.ecken.map(p => (y + p[1]) + ' ' + (x + p[0])).join('L')}Z" fill="#dddbd5" fill-rule="evenodd" stroke="${INK}" stroke-width="6"/>` : t.form.aus.map(a => `<rect x="${y + a[1]}" y="${x + a[0]}" width="${a[3] - a[1]}" height="${a[2] - a[0]}" fill="#dddbd5" stroke="${INK}" stroke-width="6"/>`).join('')}<text x="${y + t.l / 2}" y="${x + t.b / 2 + (zwei ? -g * 0.1 : g * 0.36)}" font-size="${g}" text-anchor="middle" fill="${INK}">${t.pos}</text>${zwei ? `<text x="${y + t.l / 2}" y="${x + t.b / 2 + g * 0.85}" font-size="${g * 0.75}" text-anchor="middle" fill="${INK}">${lang}</text>` : ''}`; }).join('')}</svg><figcaption>${n} ×</figcaption></figure>`;
+  }
+  function plattenTeil(g) {
+    const arten = new Map(); let aus = 0; for (const b of g.platten) { if (b.length === 1 && b[0].t.b * b[0].t.l > plan.W * plan.H - 1000) { if (!b[0].t.voll) aus++; continue; } const k = b.map(c => c.t.pos + '@' + Math.round(c.x) + ',' + Math.round(c.y)).join(); const a = arten.get(k) || { b, n: 0 }; a.n++; arten.set(k, a); }
+    const zahl = v => num(v, v % 1 ? 1 : 0), ausschnitt = p => p.voll ? '' : p.form.ecken ? 'schräg, Ecken bei ' + p.form.ecken.map(e => e.map(zahl).join(' / ')).join(', ') : p.form.genau ? p.form.aus.map(a => `Ausschnitt ${zahl(a[2] - a[0])} × ${zahl(a[3] - a[1])} bei ${zahl(a[0])} / ${zahl(a[1])}`).join('<br>') : 'mit Ausschnitt, Form siehe Verlegung';
+    const ganze = g.stueck - aus - [...arten.values()].reduce((a, v) => a + v.n, 0);
+    return `<h4>${g.zeichen}: Verlegung</h4>${g.orte.map(o => `<p><b>${o.name}</b></p><div class="tafeln">${o.flaechen.map(flaecheSVG).join('')}</div>`).join('')}
+      <h4>${g.zeichen}: Teile</h4><p class="note">Breite und Länge zählen wie auf der Platte. Ausschnitte und Ecken stehen als Breite × Länge; „bei“ zählt von der linken und der unteren Kante der stehenden Platte, gesehen wie in der Zeichnung.</p>${table(['Teil', '>Breite mm', '>Länge mm', '>Stück', ''], g.pos.map(p => [p.pos, zahl(p.b), zahl(p.l), p.n, ausschnitt(p)]))}
+      <h4>${g.zeichen}: Zuschnitt</h4>${ganze ? `<p>${ganze} ${ganze === 1 ? 'Platte bleibt' : 'Platten bleiben'} ganz.${aus ? ` Aus ${aus} weiteren wird nur je ein Teil in voller Größe mit Ausschnitt.` : ''}</p>` : ''}${arten.size ? `<p class="note">Grau ist Rest. Sägeschnitt ${mm(model.rules.kerf)} mm.</p><div class="tafeln klein">${[...arten.values()].map(a => schnittSVG(a.b, a.n)).join('')}</div>` : ''}`;
+  }
+  function plattenHTML(alles) {
+    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + '<p>Dein Aufbau enthält noch keine Platten. Wähle sie oben bei den Schichten.</p>';
+    return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß, das stellst du in der Seitenleiste ein. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in versetzten Reihen. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
+      ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
+      + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
+  }
+  $('v-bau').addEventListener('toggle', e => {
+    const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
+    offen.add(k); const g = platten().gruppen.find(g => g.stoff + g.d === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
+  }, true);
   function stoffHTML() {   // Quellen aller Baustoffe, damit jeder Wert nachlesbar ist
     const A = Aufbau, q = p => { const s = A.QUELLEN[p[1]]; return `<small><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${esc(s.stand)}</small>`; }, none = '<span class="none">nicht hinterlegt</span>';
     const cell = (p, f) => p === undefined ? '' : p === null ? none : f(p[0]) + q(p);

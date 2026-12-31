@@ -569,7 +569,7 @@
       if (side[0] === 'l') longBeam('Mittelpfette', [t, R.h4], walm ? w : 0, walm ? L - w : L, b, z);
       else longBeam('Mittelpfette', [t, R.h4], w + t / 2, S - w - t / 2, b, z, true);
     }
-    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
+    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th, alongX: G.alongX }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
   }
 
   /* ---------- Zuschnitt und Einkauf ---------- */
@@ -830,13 +830,13 @@
   /* ---------- Flächen der Gebäudehülle (m²) ----------
      An den Ecken ist die Außenseite länger und die Raumseite kürzer als das Ständerwerk, deshalb drei Flächen je Wand.
      Öffnungen sind überall abgezogen. Wandstücke, die an keinen Raum grenzen, zählen nicht mit und stehen in frei (m). */
-  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb
+  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y, Lage) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb, Lage = Linie c von s0 bis s1, dir = Seite nach außen
     const all = [...plus, ...minus], xs = uniq(all.flatMap(r => [r[0], r[2]])), ys = uniq(all.flatMap(r => [r[1], r[3]])), inn = (r, x, y) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
     const on = (x, y) => plus.some(r => inn(r, x, y)) && !minus.some(r => inn(r, x, y));
     for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
       const [a, b, c, d] = [xs[i], xs[i + 1], ys[j], ys[j + 1]], x = (a + b) / 2, y = (c + d) / 2; if (!on(x, y)) continue;
       const near = (k, l) => [l ? x : k < 0 ? (xs[i - 1] + a) / 2 : (b + xs[i + 2]) / 2, l ? (l < 0 ? (ys[j - 1] + c) / 2 : (d + ys[j + 2]) / 2) : y];
-      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y); }
+      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y, l ? { o: 'h', c: l < 0 ? c : d, s0: a, s1: b, dir: l } : { o: 'v', c: k < 0 ? a : b, s0: c, s1: d, dir: k }); }
     }
   }
   function hull(R, walls, rooms, slabRects, roofInfo) {
@@ -1045,5 +1045,5 @@
     return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -320,7 +320,7 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -390,6 +390,41 @@
     if (t === '') delete balken[k]; else if (!l) balken[k] = t; else { const v = parse(t); if (!Number.isFinite(v) || v < l[0] || v > l[1]) { flash(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])}`); drawBau(); return $(id).focus(); } balken[k] = v; }
     set({ ...model, balken }); const f = $(id); if (f) f.focus();
   });
+  /* Plattenplan: Übersicht, je Platte Verlegung, Teile und Zuschnitt. Der Inhalt entsteht erst beim Aufklappen, im Druck immer. */
+  let planVon = null, plan = null; const offen = new Set(), platten = () => { if (planVon !== D) { planVon = D; plan = Aufbau.plattenplan(model, D); } return plan; };
+  function flaecheSVG(q) {   // eine belegte Fläche: Wand und Dach von unten nach oben, Boden und Decke wie im Grundriss
+    const f = q.f, hoch = f.steht || f.auf, W = f.quer ? f.h : f.b, H = f.quer ? f.b : f.h, P = hoch ? (u, v) => [u, H - v] : f.quer ? (u, v) => [v, u] : (u, v) => [u, v], fs = Math.max(W, H * 1.4) / 30, r1 = v => Math.round(v * 10) / 10, pt = (u, v) => P(u, v).map(r1).join(' ');
+    const s = q.teile.map(t => {
+      const fill = t.voll && t.b * t.l > plan.W * plan.H - 1000 ? '#e8c08a' : '#f6e6cb'; let form, mitte = [(t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2, t.box[2] - t.box[0], t.box[3] - t.box[1]];
+      if (t.poly) { form = `<path d="M${t.poly.map(a => pt(...a)).join('L')}Z" fill="${fill}" stroke="${INK}" stroke-width="${r1(fs / 14)}"/>`; const n = t.poly.length; mitte = [t.poly.reduce((a, p) => a + p[0], 0) / n, t.poly.reduce((a, p) => a + p[1], 0) / n, mitte[2] / 2, mitte[3] / 2]; }
+      else { let d = ''; E.edges(t.rects, [], (l, x, y, k) => { d += k.o === 'h' ? `M${pt(k.s0, k.c)}L${pt(k.s1, k.c)}` : `M${pt(k.c, k.s0)}L${pt(k.c, k.s1)}`; }); form = `<path d="${t.rects.map(r => `M${pt(r[0], r[1])}L${pt(r[2], r[1])}L${pt(r[2], r[3])}L${pt(r[0], r[3])}Z`).join('')}" fill="${fill}"/><path d="${d}" stroke="${INK}" stroke-width="${r1(fs / 14)}" fill="none"/>`; if (t.rects.length > 1) { const g = t.rects.reduce((a, r) => (r[2] - r[0]) * (r[3] - r[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? r : a); mitte = [(g[0] + g[2]) / 2, (g[1] + g[3]) / 2, g[2] - g[0], g[3] - g[1]]; } }
+      const [x, y] = P(mitte[0], mitte[1]), bw = f.quer ? mitte[3] : mitte[2], bh = f.quer ? mitte[2] : mitte[3], g = Math.min(fs, bw / (t.pos.length * 0.62), bh * 0.95);
+      return form + (g > fs * 0.3 ? `<text x="${r1(x)}" y="${r1(y + g * 0.36)}" font-size="${r1(g)}" text-anchor="middle" fill="${INK}">${t.pos}</text>` : '');
+    }).join('');
+    return `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="${-r1(fs / 4)} ${-r1(fs / 4)} ${r1(W + fs / 2)} ${r1(H + fs / 2)}" role="img" aria-label="Plattenverlegung ${esc(f.name)}, ${f.blick}">${s}</svg><figcaption><b>${esc(f.name)}</b>, ${mm(Math.round(W))} × ${mm(Math.round(H))} mm, ${f.blick}</figcaption></figure>`;
+  }
+  function schnittSVG(b, n) {   // eine Platte liegend: Länge nach rechts, Breite nach unten
+    const W = plan.H, H = plan.W, fs = W / 20;
+    return `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 ${W + 20} ${H + 20}" role="img" aria-label="Zuschnitt einer Platte"><rect width="${W}" height="${H}" fill="#dddbd5" stroke="${INK}" stroke-width="8"/>${b.map(({ t, x, y }) => { const g = Math.min(fs, t.l / (t.pos.length * 0.62), t.b * 0.95), lang = `${mm(Math.round(t.l))} × ${mm(Math.round(t.b))}`, zwei = t.b > g * 2.3 && t.l > lang.length * g * 0.45; return `<rect x="${y}" y="${x}" width="${t.l}" height="${t.b}" fill="#f6e6cb" stroke="${INK}" stroke-width="6"/>${t.voll ? '' : t.form.ecken ? `<path d="M${y} ${x}h${t.l}v${t.b}h${-t.l}ZM${t.form.ecken.map(p => (y + p[1]) + ' ' + (x + p[0])).join('L')}Z" fill="#dddbd5" fill-rule="evenodd" stroke="${INK}" stroke-width="6"/>` : t.form.aus.map(a => `<rect x="${y + a[1]}" y="${x + a[0]}" width="${a[3] - a[1]}" height="${a[2] - a[0]}" fill="#dddbd5" stroke="${INK}" stroke-width="6"/>`).join('')}<text x="${y + t.l / 2}" y="${x + t.b / 2 + (zwei ? -g * 0.1 : g * 0.36)}" font-size="${g}" text-anchor="middle" fill="${INK}">${t.pos}</text>${zwei ? `<text x="${y + t.l / 2}" y="${x + t.b / 2 + g * 0.85}" font-size="${g * 0.75}" text-anchor="middle" fill="${INK}">${lang}</text>` : ''}`; }).join('')}</svg><figcaption>${n} ×</figcaption></figure>`;
+  }
+  function plattenTeil(g) {
+    const arten = new Map(); let aus = 0; for (const b of g.platten) { if (b.length === 1 && b[0].t.b * b[0].t.l > plan.W * plan.H - 1000) { if (!b[0].t.voll) aus++; continue; } const k = b.map(c => c.t.pos + '@' + Math.round(c.x) + ',' + Math.round(c.y)).join(); const a = arten.get(k) || { b, n: 0 }; a.n++; arten.set(k, a); }
+    const zahl = v => num(v, v % 1 ? 1 : 0), ausschnitt = p => p.voll ? '' : p.form.ecken ? 'schräg, Ecken bei ' + p.form.ecken.map(e => e.map(zahl).join(' / ')).join(', ') : p.form.genau ? p.form.aus.map(a => `Ausschnitt ${zahl(a[2] - a[0])} × ${zahl(a[3] - a[1])} bei ${zahl(a[0])} / ${zahl(a[1])}`).join('<br>') : 'mit Ausschnitt, Form siehe Verlegung';
+    const ganze = g.stueck - aus - [...arten.values()].reduce((a, v) => a + v.n, 0);
+    return `<h4>${g.zeichen}: Verlegung</h4>${g.orte.map(o => `<p><b>${o.name}</b></p><div class="tafeln">${o.flaechen.map(flaecheSVG).join('')}</div>`).join('')}
+      <h4>${g.zeichen}: Teile</h4><p class="note">Breite und Länge zählen wie auf der Platte. Ausschnitte und Ecken stehen als Breite × Länge; „bei“ zählt von der linken und der unteren Kante der stehenden Platte, gesehen wie in der Zeichnung.</p>${table(['Teil', '>Breite mm', '>Länge mm', '>Stück', ''], g.pos.map(p => [p.pos, zahl(p.b), zahl(p.l), p.n, ausschnitt(p)]))}
+      <h4>${g.zeichen}: Zuschnitt</h4>${ganze ? `<p>${ganze} ${ganze === 1 ? 'Platte bleibt' : 'Platten bleiben'} ganz.${aus ? ` Aus ${aus} weiteren wird nur je ein Teil in voller Größe mit Ausschnitt.` : ''}</p>` : ''}${arten.size ? `<p class="note">Grau ist Rest. Sägeschnitt ${mm(model.rules.kerf)} mm.</p><div class="tafeln klein">${[...arten.values()].map(a => schnittSVG(a.b, a.n)).join('')}</div>` : ''}`;
+  }
+  function plattenHTML(alles) {
+    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + '<p>Dein Aufbau enthält noch keine Platten. Wähle sie oben bei den Schichten.</p>';
+    return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß, das stellst du in der Seitenleiste ein. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in versetzten Reihen. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
+      ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
+      + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
+  }
+  $('v-bau').addEventListener('toggle', e => {
+    const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
+    offen.add(k); const g = platten().gruppen.find(g => g.stoff + g.d === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
+  }, true);
   function stoffHTML() {   // Quellen aller Baustoffe, damit jeder Wert nachlesbar ist
     const A = Aufbau, q = p => { const s = A.QUELLEN[p[1]]; return `<small><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${esc(s.stand)}</small>`; }, none = '<span class="none">nicht hinterlegt</span>';
     const cell = (p, f) => p === undefined ? '' : p === null ? none : f(p[0]) + q(p);

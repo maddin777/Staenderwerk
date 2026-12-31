@@ -1,7 +1,8 @@
-/* Prüfungen für Gebäude, Schichten und Fundamente: node test-aufbau.js */
+/* Prüfungen für Gebäude, Schichten, Fundamente, Böden und Platten: node test-aufbau.js, in Teilen parallel: node test-aufbau.js 1/4 */
 require('./engine.js'); require('./laender.js'); require('./aufbau.js');
 const E = globalThis.Engine, L = globalThis.Laender, A = globalThis.Aufbau, assert = require('assert'), crypto = require('crypto');
-let n = 0; const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
+const [part, parts] = (process.argv[2] || '1/1').split('/').map(Number); let n = 0, nr = 0;
+const test = (name, f) => { if (nr++ % parts !== part - 1) return; f(); n++; console.log('ok  ' + name); };
 const copy = m => JSON.parse(JSON.stringify(m));
 
 /* ---------- Alte Dateien ----------
@@ -449,7 +450,7 @@ test('Schichten von Holzboden, Decke und Fußboden auf der Platte, von Hand nach
   const m = haus(5000, 4000), r = (t, f, b, art = 'wohnen', auf = {}) => teil({ ...mitHolz(m, f, b, '', art), aufbau: { ...leer, [t]: auf } }, t), hand = (f, rest, h, x) => 2 / (1 / (f / (rest + h) + (1 - f) / (rest + x)) + rest + 1 / (f / h + (1 - f) / x));
   // Boden: Holz im Grundriss = 2 × 5,16 + 2 × 3,84 (0,16 breit) + 4,84 × 0,10 + 18 × 1,87 × 0,08
   const f = (2 * 5.16 * 0.16 + 2 * 3.84 * 0.16 + 4.84 * 0.1 + 18 * 1.87 * 0.08) / (5.16 * 4.16), b = r('boden', 'punkt', {}); near(b.f, f, 1e-9, 'Holzanteil Boden'); near(b.U, hand(f, 0.17 + 0.02 / 0.13 + 0.022 / 0.13 + 0.04 / 0.052 + 0.04, 0.2 / 0.13, 5), 1e-6, 'U Holzboden');
-  near(b.liste.reduce((a, e) => a + (e.kg || 0), 0), 4.84 * 3.84 * (8.4 + 14.3) + 5.16 * 4.16 * ((1 - f) * 8 + 10.8), 1e-6, 'Gewicht der Schichten'); near(b.gewicht.holz, f * 5.16 * 4.16 * 0.2 * 420, 1e-6, 'Gewicht der Balken');
+  near(b.liste.reduce((a, e) => a + (e.kg || 0), 0), 4.84 * 3.84 * 8.4 + 5.16 * 4.16 * (14.3 + (1 - f) * 8 + 10.8), 1e-6, 'Gewicht der Schichten'); near(b.gewicht.holz, f * 5.16 * 4.16 * 0.2 * 420, 1e-6, 'Gewicht der Balken');
   near(r('boden', 'punkt', {}, 'wohnen', { gefach: { stoff: 'ohne' } }).U, hand(f, 0.17 + 0.042 / 0.13 + 0.04 / 0.052 + 0.04, 0.2 / 0.13, 0.22), 1e-6, 'leeres Gefach nach unten');
   const fd = 9 * 0.08 / 4.84, k = r('decke', 'platte', { decke: 'holz' }, 'wohnen', { gefach: { stoff: 'glaswolle' }, platteAussen: { stoff: 'osb' } }); near(k.f, fd, 1e-9, 'Holzanteil Decke'); near(k.U, hand(fd, 0.1 + 0.05 + 0.015 / 0.13 + 0.1, 0.2 / 0.13, 5), 1e-6, 'U Decke');
   const p = r('platte', 'platte', {}); assert.strictEqual(p.U, null); near(p.rc, 0.02 / 0.13 + 0.016 / 0.18 + 2.5, 1e-9, 'R auf der Platte'); near(p.liste[0].flaeche, 4.84 * 3.84, 1e-9, 'Fläche'); assert(/keinen U-Wert/.test(texte(p)) && /Raumhöhe um 141 mm/.test(texte(p)));
@@ -483,6 +484,73 @@ test('Anzeige und Eingabe von Boden und Decke für alle Kombinationen', () => {
   }
   const handler = src.match(/^  \$\('v-bau'\)\.addEventListener\('change', e => \{   \/\/ Boden und Decke[\s\S]*?^  \}\);$/m)[0], gib = (b, value, balken = {}) => { let neu = null, meldung = ''; const m = { ...haus(5000, 4000), balken }; new Function('E', 'model', 'set', 'flash', 'drawBau', 'aufruf', `${['mm', 'parse'].map(line).join('\n')}\nconst $ = () => ({ focus() {}, addEventListener: (n, f) => f(aufruf) });\n${handler}`)(E, m, q => { neu = q.balken; }, t => { meldung = t; }, () => {}, { target: { dataset: { b }, id: 'x', value } }); return meldung || neu; };
   assert.deepStrictEqual([gib('boden', 'holz'), gib('boden', '', { boden: 'holz' }), gib('bodenH', '220'), gib('spann', '3.000'), gib('bodenH', '', { bodenH: 220, deck: 25 })], [{ boden: 'holz' }, {}, { bodenH: 220 }, { spann: 3000 }, { deck: 25 }]); for (const v of ['9', 'x', '900']) assert(/Erlaubt sind 80 bis 400/.test(gib('bodenH', v)));
+});
+/* ---------- Plattenplan ---------- */
+const alleOhne = () => Object.fromEntries(Object.entries(E.PLAETZE).map(([t, l]) => [t, Object.fromEntries(l.map(p => [p, { stoff: 'ohne' }]))]));
+test('Plattenplan eines Hauses 5 × 4 m, von Hand belegt und zugeschnitten', () => {
+  const plan = (h, ops = [], art = {}) => { const a = alleOhne(); a.wand.platteAussen = { stoff: 'osb', d: 15 }; Object.assign(a.wand, art); const m = { ...haus(5000, 4000, { roofType: 'none', height: h }), ops, aufbau: a }, D = E.derive(m); return A.plattenplan(m, D); }, maße = g => g.pos.map(p => [p.b, p.l, p.n]);
+  // Von außen gesehen, links beginnend. Süden 5160: 4 × 1250 + 160. Norden läuft gegen das Raster: 160 + 625 = 785, 3 × 1250, 625.
+  // Westen 4160, das Raster beginnt 160 hinter der Ecke: 785, 2 × 1250, 875. Osten dagegen: 875, 2 × 1250, 785. Auf Resten geht nur 160 neben 875
+  const p = plan(2500), g = p.gruppen[0]; assert.strictEqual(p.gruppen.length, 1); assert.deepStrictEqual(maße(g), [[1250, 2500, 11], [875, 2500, 2], [785, 2500, 3], [625, 2500, 1], [160, 2500, 1]]); assert.strictEqual(g.stueck, 17); near(g.netto, 2 * (5.16 + 4.16) * 2.5, 1e-9, 'Fläche'); near(g.verschnitt, 17 * 3.125 - 46.6, 1e-9, 'Verschnitt'); assert.deepStrictEqual(p.hinweise, []);
+  // 100 mm höher: ein Streifen je Spalte, 1250 × 100; 24 Stück passen mit 4 mm Schnitt in eine Platte
+  const q = plan(2600); assert(/Streifen von 100 mm/.test(q.hinweise.join())); assert.deepStrictEqual(maße(q.gruppen[0]).filter(e => e[1] === 100), [[1250, 100, 11], [875, 100, 2], [785, 100, 3], [625, 100, 1], [160, 100, 1]]); assert.strictEqual(q.gruppen[0].stueck, 18);
+  // Fenster 1200 × 1200 mittig in der Südwand, Brüstung 900: 2500 ± 600 ab Achse = 1980 bis 3180 ab Außenecke, also je Platte ein Ausschnitt
+  const f = plan(2500, fenster).gruppen[0], aus = f.pos.filter(e => !e.voll).map(e => [e.b, e.l, e.form.aus]); assert.deepStrictEqual(aus.sort((a, b) => a[2][0][0] - b[2][0][0]), [[1250, 2500, [[0, 900, 680, 2100]]], [1250, 2500, [[730, 900, 1250, 2100]]]]); near(f.netto, 46.6 - 1.44, 1e-9, 'ohne Fenster');
+  assert.deepStrictEqual(plan(2500, [], { platteAussen: { stoff: 'ohne' } }).gruppen, []); assert.strictEqual(plan(2500, [], { platteInnen: { stoff: 'osb', d: 15 } }).gruppen.length, 1); assert.strictEqual(plan(2500, [], { platteInnen: { stoff: 'osb', d: 18 } }).gruppen.length, 2); assert.deepStrictEqual(A.plattenplan(E.blank(E.PRESETS.de), E.derive(E.blank(E.PRESETS.de))).gruppen, []);
+});
+test('Plattenplan: Fläche geht auf, Fugen liegen auf Holz, jedes Teil liegt genau einmal auf einer Platte (Zufallshäuser)', () => {
+  let seed = 23; const rnd = (a, b, s = 100) => { seed = (seed * 16807) % 2147483647; return a + Math.floor(seed / 2147483647 * ((b - a) / s + 1)) * s; }, el = a => a[rnd(0, a.length - 1, 1)]; let fugen = 0, schraeg = 0, ausschnitt = 0, stueck = 0;
+  const poly = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+  for (let i = 0; i < 90; i++) {
+    const w = rnd(3000, 11000), h = rnd(3000, 9000), preset = el(['de', 'nord', 'us']), m = { ...E.blank({ ...copy(E.PRESETS[preset]), preset, roofType: el(Object.keys(E.ROOFS)), pitch: rnd(10, 45, 5), kerf: el([0, 4]) }), segs: E.addSegs([], E.roomSegs(0, 0, w, h)) };
+    if (i % 3 === 0) m.segs = E.addSegs(m.segs, E.roomSegs(rnd(500, w - 500), rnd(500, h - 500), w + rnd(1000, 3000), h + rnd(1000, 3000))); if (i % 3 === 1) m.segs = E.addSegs(m.segs, [{ x1: 1500, y1: 0, x2: 1500, y2: h }, { x1: 1500, y1: 1400, x2: w, y2: 1400 }]);
+    m.ops = [{ id: 'o1', kind: 'window', o: 'h', x: w / 2 + 300, y: 0, w: 1000, h: 1000, sill: 900 }, { id: 'o2', kind: 'door', o: 'v', x: 0, y: h / 2 + 400, w: 900, h: 2050 }, { id: 'o3', kind: 'door', o: 'v', x: 1500, y: h / 2 + 500, w: 800, h: 2000 }]; m.bau = { art: el(['wohnen', 'garten']), land: '', fundament: el(['platte', 'streifen', 'punkt']) }; m.balken = { decke: el(['holz', 'ohne']) };
+    m.aufbau = { ...leer, wand: { innen: { stoff: 'gipskarton' }, platteInnen: { stoff: 'osb' }, platteAussen: { stoff: 'holzfaserplatte' } }, dach: { innen: { stoff: 'gipskarton' }, platteAussen: { stoff: 'osb' } }, decke: { innen: { stoff: 'gipskarton' }, platteAussen: { stoff: 'osb' } }, platte: { platteInnen: { stoff: 'spanplatte' } }, boden: { platteAussen: { stoff: 'zementplatte' } } };
+    const D = E.derive(m), R = m.rules, W = R.panelW, H = R.panelH, p = A.plattenplan(m, D), name = `${i} ${preset} ${R.roofType} ${w}×${h}`, orte = {}; for (const g of p.gruppen) for (const o of g.orte) orte[o.name] = (orte[o.name] || 0) + o.netto;
+    const F = D.flaechen, soll = { 'Außenwand außen, Platte außen': F.wand.aussen, 'Außenwand innen, Raumseite': F.wand.innen, 'Außenwand innen, Platte innen': F.wand.innen, 'Innenwände, beide Seiten': F.wand.innenwand, 'Dach außen': F.dach && F.dach.deck, 'Dach innen, Raumseite': F.dach && F.dach.innen, 'Decke, Raumseite': D.decke && D.q.living, 'Decke, Platte oben': D.decke && D.q.living, 'Holzboden oben': D.boden && D.boden.flaeche, 'Holzboden unten': D.boden && D.q.slabArea, 'Fußboden': !D.boden && D.fundament.platte.length && D.q.living };
+    for (const k in orte) assert(k in soll, k); for (const k in soll) near(orte[k] || 0, soll[k] || 0, 0.004 + (soll[k] || 0) * 1e-5, `${name}: ${k}`);
+    for (const g of p.gruppen) {
+      near(g.netto + g.verschnitt, g.stueck * W * H / 1e6, 1e-9, name); near(g.netto, g.orte.reduce((a, o) => a + o.netto, 0), 1e-9, name); assert.strictEqual(g.pos.reduce((a, q) => a + q.n, 0), g.teile.length); assert(g.verschnitt >= -1e-9, name);
+      const da = new Set(); for (const b of g.platten) { stueck++; assert(b.length > 0); b.forEach((c, k) => { assert(!da.has(c.t)); da.add(c.t); assert(c.x >= 0 && c.y >= 0 && c.x + c.t.b <= W + 0.11 && c.y + c.t.l <= H + 0.11, `${name}: Teil ragt über die Platte`); for (const e of b.slice(k + 1)) assert(c.x + c.t.b + R.kerf <= e.x + 0.11 || e.x + e.t.b + R.kerf <= c.x + 0.11 || c.y + c.t.l + R.kerf <= e.y + 0.11 || e.y + e.t.l + R.kerf <= c.y + 0.11, `${name}: Teile überschneiden sich`); }); } assert.strictEqual(da.size, g.teile.length);
+      for (const q of g.pos) for (const t of q.teile) {   // gleiche Nummer = gleiche Form, und die Form ergibt die Fläche
+        near(t.b, q.b, 0.06, name); near(t.l, q.l, 0.06, name); if (t.form.ecken) { schraeg++; near(poly(t.form.ecken) / 1e6, t.A / 1e6, 0.0006, name + ' Ecken'); assert.strictEqual(t.voll, q.voll); if (!t.voll) for (const e of t.form.ecken) assert(q.form.ecken.some(a => Math.hypot(a[0] - e[0], a[1] - e[1]) < 1.6), name); }
+        else if (!t.voll) { ausschnitt++; near(t.form.teile.reduce((a, r) => a + (r[2] - r[0]) * (r[3] - r[1]), 0) / 1e6, t.A / 1e6, 0.001, name); if (t.form.genau) near(E.area(t.form.aus) / 1e6, (t.b * t.l - t.A) / 1e6, 0.001, name + ' Ausschnitt'); assert.strictEqual(t.form.aus.length, q.form.aus.length); t.form.aus.forEach((r, a) => r.forEach((v, b) => near(v, q.form.aus[a][b], 1.1, name + ' gleiche Nummer, andere Form'))); }
+      }
+    }
+    // Fugen: an Wänden im Raster der Stiele, an der Decke auf der Achse eines Deckenbalkens, am Dach auf einer Sparrenachse
+    const balken = D.decke ? D.decke.holz.map(q => q.box) : [], sparren = D.roofInfo ? D.roofInfo.pieces.filter(q => /^(Sparren|Schifter|Dachbalken)$/.test(q.role)).map(q => q.roof.c) : [];
+    for (const g of p.gruppen) for (const o of g.orte) for (const { f, teile } of o.flaechen) { if (/^boden|fuss/.test(f.teil)) continue; for (const e of new Set(teile.filter(t => !t.poly || t.poly.filter(a => Math.abs(a[0] - t.box[2]) < 0.05).length > 1).map(t => Math.round(t.box[2] * 10) / 10))) {   // nur senkrechte Kanten, die Schräge am Grat ist keine Fuge
+
+      if (e > f.b - 0.5 || f.minus && f.minus.some(r => Math.abs(r[0] - e) < 0.5) || f.plus && f.plus.length > 1 && f.plus.some(r => Math.abs(r[0] - e) < 0.5 || Math.abs(r[2] - e) < 0.5) || !f.raster.length) continue; fugen++;
+      if (f.steht) { const g = f.lage, s = g.flip ? g.s1 - e : g.s0 + e; assert(D.walls.some(q => q.o === g.o && Math.abs(Math.abs(q.c - g.c) - q.depth / 2) < 0.3 && s > q.a0 - 1 && Math.abs((s - q.a0) / R.cc - Math.round((s - q.a0) / R.cc)) * R.cc < 0.7), `${name}: ${f.name} Fuge ${e} neben dem Raster`); }
+      else if (f.teil === 'decke') { const r = D.rooms[+f.name.slice(5) - 1].cells, k = f.quer ? 1 : 0, s = Math.min(...r.map(c => c[k])) + e; assert(balken.some(b => Math.abs((b[k] + b[k + 3]) / 2 - s) < 0.7), `${name}: ${f.name} Fuge ${e} ohne Deckenbalken`); }
+      else { const G = D.roofInfo.geo, [x0, y0, x1, y1] = D.foot, d = f.teil === 'dachInnen' ? R.extDepth : R.roofType === 'walm' ? -D.roofInfo.overhang : 0, seite = f.name.split(' nach ')[1], laengsX = seite ? /Norden|Süden/.test(seite) : G.alongX;
+        const rueck = seite && (/Norden|Osten/.test(seite) !== (f.teil === 'dachInnen')), k = laengsX ? 0 : 1, s = rueck ? (laengsX ? x1 : y1) - d - e : (laengsX ? x0 : y0) + d + e; assert(sparren.some(c => Math.abs(c[k] - s) < 0.7), `${name}: ${f.name} ${f.teil} Fuge ${e} ohne Sparren`); }
+    } }
+    assert(balken.length || !D.decke);
+  }
+  assert(fugen > 1500 && schraeg > 300 && ausschnitt > 300 && stueck > 3000, [fugen, schraeg, ausschnitt, stueck].join());
+});
+test('Plattenplan: spiegelbildliche Teile bekommen eigene Nummern, Ausschnitte zählen auf der stehenden Platte', () => {
+  const a = alleOhne(); a.dach.platteAussen = { stoff: 'osb' }; const m = { ...haus(6000, 4000, { roofType: 'walm', pitch: 30 }), aufbau: a }, g = A.plattenplan(m, E.derive(m)).gruppen[0], s = g.pos.filter(p => !p.voll).map(p => JSON.stringify(p.form.ecken.map(e => e.map(Math.round)).sort())); assert.strictEqual(new Set(s).size, s.length);
+  const f = { b: 3000, h: 1000, plus: [[0, 0, 3000, 1000]], minus: [[100, 200, 400, 500]] }, eins = x => A.belegen({ ...f, ...x, raster: [] }, 1250, 2500).teile.find(t => !(t.A > t.b * t.l - 1)).form.aus[0];
+  assert.deepStrictEqual(eins({ steht: true }), [100, 200, 400, 500]); assert.deepStrictEqual(eins({ auf: true }), [500, 100, 800, 400]); assert.deepStrictEqual(eins({ quer: true }), [500, 100, 800, 400]); assert.deepStrictEqual(eins({}), [200, 100, 500, 400]);
+  // Reihen versetzt; eine Außenwand bleibt eine Fläche, auch wenn innen Wände anstoßen; der Holzboden reicht auch unter eine freie Wand
+  const reihe = A.belegen({ b: 6000, h: 2500, plus: [[0, 0, 6000, 2500]], minus: [], raster: null, versatz: true }, 1250, 2500).teile; assert.deepStrictEqual([0, 1250].map(v => reihe.filter(t => t.box[1] === v).map(t => t.box[2])), [[2500, 5000, 6000], [1250, 3750, 6000]]);
+  const iw = haus(6000, 4000); iw.segs = E.addSegs(iw.segs, [{ x1: 2300, y1: 0, x2: 2300, y2: 4000 }, { x1: 6000, y1: 2000, x2: 8000, y2: 2000 }]); iw.bau = { art: '', land: '', fundament: 'punkt' }; const iD = E.derive(iw), sf = A.seiten(iw, iD), flaeche = t => sf.filter(q => q.teil === t); assert.strictEqual(flaeche('wandAussen').length, 4); assert.strictEqual(flaeche('wandInnen').length, 6); assert.strictEqual(flaeche('innenwand').length, 2);
+  near(A.belegen(flaeche('bodenOben')[0], 1250, 2500).teile.reduce((a, t) => a + t.A, 0) / 1e6, iD.boden.flaeche, 1e-3, 'Boden mit freier Wand'); assert(iD.boden.flaeche > iD.q.slabArea + 0.2);
+  const z = A.zuschneiden([{ b: 1250, l: 1000 }, { b: 1250, l: 1496 }, { b: 600, l: 2500 }, { b: 647, l: 2500 }], 1250, 2500, 4); assert.strictEqual(z.length, 3); assert.strictEqual(A.zuschneiden([{ b: 1250, l: 1000 }, { b: 1250, l: 1497 }], 1250, 2500, 4).length, 2);
+  const weit = A.plattenplan({ ...haus(5000, 4000, { cc: 1250, panelW: 900 }), aufbau: a }, E.derive(haus(5000, 4000, { cc: 1250, panelW: 900 }))); assert.deepStrictEqual(weit.hinweise.filter(h => /nicht auf einem Holz/.test(h)).length <= 1, true); const b = alleOhne(); b.wand.platteAussen = { stoff: 'osb' }; const n = { ...haus(5000, 4000, { cc: 1250, panelW: 900 }), aufbau: b }; assert(/Fugen liegen nicht auf einem Holz/.test(A.plattenplan(n, E.derive(n)).hinweise.join()));
+});
+test('Anzeige des Plattenplans: vollständig für alle Dachformen, zugeklappt ohne Inhalt', () => {
+  const src = fs.readFileSync(__dirname + '/app.js', 'utf8').replace(/\r\n/g, '\n'), line = k => src.match(new RegExp(`^  (const|let) ${k} = .*$`, 'm'))[0], fn = k => src.match(new RegExp(`^  function ${k}\\([\\s\\S]*?^  \\}$`, 'm'))[0], plain = h => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const lauf = m => new Function('E', 'Aufbau', 'model', 'D', 'alles', `const INK = '#000';\n${['esc', 'num', 'mm', 'table', 'planVon'].map(line).join('\n')}\n${['flaecheSVG', 'schnittSVG', 'plattenTeil', 'plattenHTML'].map(fn).join('\n')}\nreturn plattenHTML(alles);`).bind(null, E, A, m, E.derive(m));
+  for (const roofType of Object.keys(E.ROOFS)) for (const fundament of Object.keys(E.FUNDAMENTE)) for (const art of ['garten', 'wohnen']) {
+    const m = { ...haus(5000, 4000, { roofType }, { ops: fenster }), bau: { art, land: '', fundament }, balken: { decke: 'holz' } }, p = A.plattenplan(m, E.derive(m)), h = lauf(m), auf = h(true), zu = h(false), name = [roofType, fundament, art].join(); assert(!/undefined|NaN|\[object|\bnull\b|Infinity/.test(auf + zu), name); if (!p.gruppen.length) { assert(/noch keine Platten/.test(auf)); continue; }
+    assert(!/<svg/.test(zu) && (zu.match(/<details/g) || []).length === p.gruppen.length, name); for (const g of p.gruppen) { assert(plain(zu).includes(`${g.netto.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m² ${g.stueck} `), name); for (const q of g.pos) assert(auf.includes(`<td>${q.pos}</td>`), q.pos); const n = g.orte.reduce((a, o) => a + o.flaechen.length, 0); assert((auf.match(/Plattenverlegung/g) || []).length >= n); }
+    const gezeigt = [...auf.matchAll(/<figcaption>(\d+) ×<\/figcaption>/g)].reduce((a, x) => a + +x[1], 0) + [...plain(auf).matchAll(/(\d+) Platten? (?:bleibt|bleiben) ganz/g)].reduce((a, x) => a + +x[1], 0) + [...plain(auf).matchAll(/Aus (\d+) weiteren/g)].reduce((a, x) => a + +x[1], 0); const ganz = p.gruppen.reduce((a, g) => a + g.platten.filter(b => b.length === 1 && b[0].t.voll && b[0].t.b > 1249 && b[0].t.l > 2499).length, 0); assert.strictEqual([...plain(auf).matchAll(/(\d+) Platten? (?:bleibt|bleiben) ganz/g)].reduce((a, x) => a + +x[1], 0), ganz, name); assert.strictEqual(gezeigt, p.gruppen.reduce((a, g) => a + g.stueck, 0), name);
+  }
+  assert(/plattenHTML\(\)/.test(fn('drawBau')));
 });
 test('laender.js und aufbau.js sind in Seite und Weitergabe-Datei enthalten', () => {
   const page = fs.readFileSync(__dirname + '/index.html', 'utf8'), at = f => page.indexOf(`<script src="${f}"></script>`);
