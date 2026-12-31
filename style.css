@@ -124,7 +124,7 @@ summary { cursor: pointer; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
   #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1 1 auto; padding-inline: 4px; font-size: 14px; }
   .scroll { padding: 14px 16px 50px; } #tools button { width: 54px; font-size: 13px; }
-  .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; } #d3bar > * { flex: none; }
 }
 
 @media print {
