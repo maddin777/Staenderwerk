@@ -25,6 +25,25 @@
     }
   };
 
+  /* ---------- Gebäude ----------
+     model.bau speichert nur, was gewählt wurde; leer heißt „nicht gewählt“. Startwerte folgen daraus erst in bauOf(),
+     deshalb kann eine andere Gebäudeart nie eine eigene Eingabe überschreiben. */
+  const FUNDAMENTE = { platte: 'Bodenplatte', streifen: 'Streifenfundament', punkt: 'Punktfundamente' };
+  const ARTEN = {
+    garten: { name: 'Gartenhaus / Schuppen', fundament: 'punkt' }, garage: { name: 'Garage', fundament: 'platte' }, werkstatt: { name: 'Werkstatt', fundament: 'platte' },
+    stall: { name: 'Stall / Lager', fundament: 'streifen' }, ferien: { name: 'Ferienhaus', fundament: 'platte' }, wohnen: { name: 'Wohnhaus', fundament: 'platte' }, anbau: { name: 'Anbau', fundament: 'platte' }
+  };
+  const LAENDER = { DE: 'Deutschland', AT: 'Österreich', CH: 'Schweiz', FR: 'Frankreich', LU: 'Luxemburg', BE: 'Belgien', NL: 'Niederlande', DK: 'Dänemark', PL: 'Polen', CZ: 'Tschechien' };
+  const BAU = { art: ARTEN, land: LAENDER, fundament: FUNDAMENTE };   // Feld -> erlaubte Werte
+  const pick = (v, list) => typeof v === 'string' && Object.keys(list).includes(v) ? v : '';
+  const noBau = () => ({ art: '', land: '', fundament: '' });
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau() });
+
+  function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
+    const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
+    return { ...b, fundament: b.fundament || start, start: { fundament: start } };
+  }
+
   /* ---------- Wände: speichern als achsparallele Strecken, zusammengefasst ---------- */
   const isH = s => Math.abs(s.y1 - s.y2) < EPS;
 
@@ -686,10 +705,12 @@
       const timber = w.pieces.filter(p => p.d0 === 0).reduce((a, p) => a + (p.s1 - p.s0) * (p.z1 - p.z0), 0);
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
+    const bau = bauOf(model);
+    if (bau.fundament !== 'platte' && slabRects.length) issues.push({ text: `${FUNDAMENTE[bau.fundament]} gewählt: Mengen und 3D-Ansicht rechnen vorerst weiter mit einer Bodenplatte`, soft: true });
     const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
     q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
-    return { walls, rooms, pieces, cuts, buy, issues, q, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
+    return { walls, rooms, pieces, cuts, buy, issues, q, bau, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
 
   /* ---------- Zuschnitt vereinfachen ----------
@@ -779,7 +800,7 @@
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs,
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(),
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -806,8 +827,10 @@
     const beams = arr(m.beams).map((b, i) => ({ id: 'b' + (i + 1), x1: num(b.x1), y1: num(b.y1), x2: num(b.x2), y2: num(b.y2), w: size(b.w), h: size(b.h) }))
       .filter(b => (Math.abs(b.x1 - b.x2) < EPS) !== (Math.abs(b.y1 - b.y2) < EPS));
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts };
+    // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
+    const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

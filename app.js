@@ -9,6 +9,7 @@
 
   let model, D, view = 'plan', tool = 'sel', sel = null, wallKey = null, picked = null, snap = 100;
   let undo = [], redo = [], report = null, cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
+  const DRAWN = ['plan', 'drei'];   // nur hier gibt es Werkzeuge und Tastenkürzel zum Zeichnen
   const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
 
   /* ---------- Zustand ---------- */
@@ -43,7 +44,7 @@
     ['post', 'Pfosten', 'O', '<path d="M9 5h6v15H9zM4 5h16M5 20h14"/>', 'Pfosten: Stelle anklicken, am besten auf einer Pfette (gestrichelt = automatisch)'],
     ['meas', 'Messen', 'M', '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2"/>', 'Messen: zwei Punkte anklicken']];
   $('tools').innerHTML = TOOLS.map(t => `<button data-tool="${t[0]}" title="${t[1]} (${t[2]})"><svg viewBox="0 0 24 24">${t[3]}</svg>${t[1]}</button>`).join('');
-  function toolHint() { if (!hintT) hint(view === 'plan' || view === 'drei' ? TOOLS.find(t => t[0] === tool)[4] : ''); }
+  function toolHint() { if (!hintT) hint(DRAWN.includes(view) ? TOOLS.find(t => t[0] === tool)[4] : ''); }
   function setTool(t) { tool = t; draft = ghost = meas = null; if (t !== 'sel') sel = picked = null; if (view === 'drei' && !['sel', 'window', 'door'].includes(t)) setView('plan'); else draw(); }
   function setView(v) {
     view = v; draft = ghost = null; if (v === 'drei' && !['sel', 'window', 'door'].includes(tool)) tool = 'sel';
@@ -313,8 +314,18 @@
     $('v-wand').innerHTML = `<div class="sheet"><div class="wallnav">${D.walls.map(q => `<button data-wall="${q.key}" aria-pressed="${q === w}">${q.id}</button>`).join('')}</div><h2>${wallHead(w)}</h2><p>${look(w)} Die Nummern verweisen auf die Zuschnittliste, die Maße unter den Stielen laufen ab dem linken Wandende bis zur linken Stielkante.</p>${NOTE}${elevation(w)}<h3>Hölzer dieser Wand</h3>${wallTable(w)}</div>`;
   }
 
+  /* ---------- Gebäude ---------- */
+  function drawBau() {
+    const b = model.bau, eff = D.bau, names = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.name || v])), none = { '': 'Nicht gewählt' };
+    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
+    $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
+      + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
+      + `</div>${b.land ? `<p class="note">Für ${E.LAENDER[b.land]} sind noch keine Werte hinterlegt.</p>` : ''}</div>`;
+  }
+  $('v-bau').addEventListener('change', e => { const k = e.target.dataset.k; if (!k || !(k in E.BAU)) return; set({ ...model, bau: { ...model.bau, [k]: e.target.value } }); $('f-' + k).focus(); });
+
   /* ---------- Material ---------- */
-  const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten und Dach sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
+  const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten, Dach und Fundament sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
   const sec = s => s.replace(/\./g, ',');
   function materialHTML() {
     const b = D.buy, q = D.q, R = model.rules;
@@ -460,13 +471,13 @@
   /* ---------- Rahmen ---------- */
   function draw() {
     document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
-    for (const v of ['plan', 'drei', 'wand', 'mat']) $('v-' + v).classList.toggle('on', v === view);
-    $('tools').hidden = view === 'wand' || view === 'mat';
+    for (const v of ['bau', 'plan', 'drei', 'wand', 'mat']) $('v-' + v).classList.toggle('on', v === view);
+    $('tools').hidden = !DRAWN.includes(view);
     document.querySelectorAll('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
     $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
     if (document.activeElement !== $('name')) $('name').value = model.name;
     panel(); toolHint();
-    if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
+    if (view === 'bau') drawBau(); if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
     const op = k => model.ops.filter(o => o.kind === k).length;
     $('status').innerHTML = `<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
   }
@@ -477,7 +488,7 @@
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set({ name: 'Neues Projekt', rules: model.rules, segs: [], ops: [], beams: [], posts: [] }); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
   $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const m = E.sanitize(JSON.parse(await f.text())); sel = picked = null; View3D.reframe(); set(m); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
@@ -488,7 +499,7 @@
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); e.shiftKey ? travel(redo, undo) : travel(undo, redo); } if (k === 'y') { e.preventDefault(); travel(redo, undo); } if (k === 's') { e.preventDefault(); $('save').click(); } return; }
-    if (view === 'wand' || view === 'mat') return;
+    if (!DRAWN.includes(view)) return;
     if (k === 'escape') { if (draft || meas) { draft = meas = null; draw(); } else { sel = picked = null; setTool('sel'); } }
     if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); flip(e.shiftKey ? 'hinge' : 'side'); }
     if (k === 'delete' || k === 'backspace') del();

@@ -86,6 +86,7 @@ footer select { width: auto; padding: 1px 4px; }
 .sheet h2 { font-size: 24px; margin: 0 0 4px; line-height: 1.15; }
 .sheet h3 { font-size: 18px; margin: 34px 0 6px; }
 .sheet > p, .note { color: var(--mute); margin: 4px 0 12px; max-width: 75ch; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 22px; max-width: 860px; margin: 18px 0 14px; }
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 0; border-block: 2px solid var(--ink); margin: 16px 0; }
 .figs div { padding: 10px 14px 10px 0; font-size: 14px; color: var(--mute); }
 .figs b { display: block; font-size: 27px; line-height: 1.15; color: var(--ink); font-weight: 600; }
@@ -108,7 +109,7 @@ td { border-bottom: 1px solid var(--line); }
 @media screen and (max-width: 800px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 34vh; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
-  #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1; padding-inline: 4px; }
+  #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1 1 auto; padding-inline: 4px; font-size: 14px; }
   .scroll { padding: 14px 16px 50px; } #tools button { width: 54px; font-size: 13px; }
   .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; }
 }

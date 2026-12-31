@@ -97,6 +97,7 @@ footer select { width: auto; padding: 1px 4px; }
 .sheet h2 { font-size: 24px; margin: 0 0 4px; line-height: 1.15; }
 .sheet h3 { font-size: 18px; margin: 34px 0 6px; }
 .sheet > p, .note { color: var(--mute); margin: 4px 0 12px; max-width: 75ch; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 22px; max-width: 860px; margin: 18px 0 14px; }
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 0; border-block: 2px solid var(--ink); margin: 16px 0; }
 .figs div { padding: 10px 14px 10px 0; font-size: 14px; color: var(--mute); }
 .figs b { display: block; font-size: 27px; line-height: 1.15; color: var(--ink); font-weight: 600; }
@@ -119,7 +120,7 @@ td { border-bottom: 1px solid var(--line); }
 @media screen and (max-width: 800px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 34vh; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
-  #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1; padding-inline: 4px; }
+  #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1 1 auto; padding-inline: 4px; font-size: 14px; }
   .scroll { padding: 14px 16px 50px; } #tools button { width: 54px; font-size: 13px; }
   .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; }
 }
@@ -160,7 +161,7 @@ td { border-bottom: 1px solid var(--line); }
     <h1>Ständerwerk</h1>
     <input id="name" aria-label="Projektname" maxlength="80" spellcheck="false">
     <nav id="views" aria-label="Ansicht">
-      <button data-view="plan">Grundriss</button><button data-view="drei">3D</button><button data-view="wand">Wandpläne</button><button data-view="mat">Material</button>
+      <button data-view="bau">Gebäude</button><button data-view="plan">Grundriss</button><button data-view="drei">3D</button><button data-view="wand">Wandpläne</button><button data-view="mat">Material</button>
     </nav>
     <div class="acts">
       <button id="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -3)"/></svg></button>
@@ -177,6 +178,7 @@ td { border-bottom: 1px solid var(--line); }
   <main>
     <div id="stage">
       <div id="tools" role="toolbar" aria-label="Werkzeuge"></div>
+      <section id="v-bau" class="scroll"></section>
       <section id="v-plan"><svg id="plan" tabindex="0" aria-label="Grundriss"></svg></section>
       <section id="v-drei"><div id="three"></div>
         <div id="d3bar"><button id="play">Aufbau abspielen</button><label><input type="checkbox" id="showroof" checked> Dach zeigen</label><button id="home">Ansicht zurücksetzen</button></div>
@@ -224,6 +226,25 @@ td { border-bottom: 1px solid var(--line); }
       panelW: 1219.2, panelH: 2438.4, slab: 101.6, sheetWaste: 10, roofType: 'sattel', ridgeDir: 'auto', eave: 'S', cut: 0, pitch: 26.6, overhang: 400, roofCC: 406.4, rafterH: 184.2, price: 0
     }
   };
+
+  /* ---------- Gebäude ----------
+     model.bau speichert nur, was gewählt wurde; leer heißt „nicht gewählt“. Startwerte folgen daraus erst in bauOf(),
+     deshalb kann eine andere Gebäudeart nie eine eigene Eingabe überschreiben. */
+  const FUNDAMENTE = { platte: 'Bodenplatte', streifen: 'Streifenfundament', punkt: 'Punktfundamente' };
+  const ARTEN = {
+    garten: { name: 'Gartenhaus / Schuppen', fundament: 'punkt' }, garage: { name: 'Garage', fundament: 'platte' }, werkstatt: { name: 'Werkstatt', fundament: 'platte' },
+    stall: { name: 'Stall / Lager', fundament: 'streifen' }, ferien: { name: 'Ferienhaus', fundament: 'platte' }, wohnen: { name: 'Wohnhaus', fundament: 'platte' }, anbau: { name: 'Anbau', fundament: 'platte' }
+  };
+  const LAENDER = { DE: 'Deutschland', AT: 'Österreich', CH: 'Schweiz', FR: 'Frankreich', LU: 'Luxemburg', BE: 'Belgien', NL: 'Niederlande', DK: 'Dänemark', PL: 'Polen', CZ: 'Tschechien' };
+  const BAU = { art: ARTEN, land: LAENDER, fundament: FUNDAMENTE };   // Feld -> erlaubte Werte
+  const pick = (v, list) => typeof v === 'string' && Object.keys(list).includes(v) ? v : '';
+  const noBau = () => ({ art: '', land: '', fundament: '' });
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau() });
+
+  function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
+    const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
+    return { ...b, fundament: b.fundament || start, start: { fundament: start } };
+  }
 
   /* ---------- Wände: speichern als achsparallele Strecken, zusammengefasst ---------- */
   const isH = s => Math.abs(s.y1 - s.y2) < EPS;
@@ -886,10 +907,12 @@ td { border-bottom: 1px solid var(--line); }
       const timber = w.pieces.filter(p => p.d0 === 0).reduce((a, p) => a + (p.s1 - p.s0) * (p.z1 - p.z0), 0);
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
+    const bau = bauOf(model);
+    if (bau.fundament !== 'platte' && slabRects.length) issues.push({ text: `${FUNDAMENTE[bau.fundament]} gewählt: Mengen und 3D-Ansicht rechnen vorerst weiter mit einer Bodenplatte`, soft: true });
     const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
     q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
-    return { walls, rooms, pieces, cuts, buy, issues, q, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
+    return { walls, rooms, pieces, cuts, buy, issues, q, bau, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
 
   /* ---------- Zuschnitt vereinfachen ----------
@@ -979,7 +1002,7 @@ td { border-bottom: 1px solid var(--line); }
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs,
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(),
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -1006,10 +1029,12 @@ td { border-bottom: 1px solid var(--line); }
     const beams = arr(m.beams).map((b, i) => ({ id: 'b' + (i + 1), x1: num(b.x1), y1: num(b.y1), x2: num(b.x2), y2: num(b.y2), w: size(b.w), h: size(b.h) }))
       .filter(b => (Math.abs(b.x1 - b.x2) < EPS) !== (Math.abs(b.y1 - b.y2) < EPS));
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts };
+    // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
+    const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -1171,6 +1196,7 @@ td { border-bottom: 1px solid var(--line); }
 
   let model, D, view = 'plan', tool = 'sel', sel = null, wallKey = null, picked = null, snap = 100;
   let undo = [], redo = [], report = null, cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
+  const DRAWN = ['plan', 'drei'];   // nur hier gibt es Werkzeuge und Tastenkürzel zum Zeichnen
   const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
 
   /* ---------- Zustand ---------- */
@@ -1205,7 +1231,7 @@ td { border-bottom: 1px solid var(--line); }
     ['post', 'Pfosten', 'O', '<path d="M9 5h6v15H9zM4 5h16M5 20h14"/>', 'Pfosten: Stelle anklicken, am besten auf einer Pfette (gestrichelt = automatisch)'],
     ['meas', 'Messen', 'M', '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2"/>', 'Messen: zwei Punkte anklicken']];
   $('tools').innerHTML = TOOLS.map(t => `<button data-tool="${t[0]}" title="${t[1]} (${t[2]})"><svg viewBox="0 0 24 24">${t[3]}</svg>${t[1]}</button>`).join('');
-  function toolHint() { if (!hintT) hint(view === 'plan' || view === 'drei' ? TOOLS.find(t => t[0] === tool)[4] : ''); }
+  function toolHint() { if (!hintT) hint(DRAWN.includes(view) ? TOOLS.find(t => t[0] === tool)[4] : ''); }
   function setTool(t) { tool = t; draft = ghost = meas = null; if (t !== 'sel') sel = picked = null; if (view === 'drei' && !['sel', 'window', 'door'].includes(t)) setView('plan'); else draw(); }
   function setView(v) {
     view = v; draft = ghost = null; if (v === 'drei' && !['sel', 'window', 'door'].includes(tool)) tool = 'sel';
@@ -1475,8 +1501,18 @@ td { border-bottom: 1px solid var(--line); }
     $('v-wand').innerHTML = `<div class="sheet"><div class="wallnav">${D.walls.map(q => `<button data-wall="${q.key}" aria-pressed="${q === w}">${q.id}</button>`).join('')}</div><h2>${wallHead(w)}</h2><p>${look(w)} Die Nummern verweisen auf die Zuschnittliste, die Maße unter den Stielen laufen ab dem linken Wandende bis zur linken Stielkante.</p>${NOTE}${elevation(w)}<h3>Hölzer dieser Wand</h3>${wallTable(w)}</div>`;
   }
 
+  /* ---------- Gebäude ---------- */
+  function drawBau() {
+    const b = model.bau, eff = D.bau, names = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.name || v])), none = { '': 'Nicht gewählt' };
+    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
+    $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
+      + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
+      + `</div>${b.land ? `<p class="note">Für ${E.LAENDER[b.land]} sind noch keine Werte hinterlegt.</p>` : ''}</div>`;
+  }
+  $('v-bau').addEventListener('change', e => { const k = e.target.dataset.k; if (!k || !(k in E.BAU)) return; set({ ...model, bau: { ...model.bau, [k]: e.target.value } }); $('f-' + k).focus(); });
+
   /* ---------- Material ---------- */
-  const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten und Dach sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
+  const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten, Dach und Fundament sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
   const sec = s => s.replace(/\./g, ',');
   function materialHTML() {
     const b = D.buy, q = D.q, R = model.rules;
@@ -1622,13 +1658,13 @@ td { border-bottom: 1px solid var(--line); }
   /* ---------- Rahmen ---------- */
   function draw() {
     document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
-    for (const v of ['plan', 'drei', 'wand', 'mat']) $('v-' + v).classList.toggle('on', v === view);
-    $('tools').hidden = view === 'wand' || view === 'mat';
+    for (const v of ['bau', 'plan', 'drei', 'wand', 'mat']) $('v-' + v).classList.toggle('on', v === view);
+    $('tools').hidden = !DRAWN.includes(view);
     document.querySelectorAll('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
     $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
     if (document.activeElement !== $('name')) $('name').value = model.name;
     panel(); toolHint();
-    if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
+    if (view === 'bau') drawBau(); if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
     const op = k => model.ops.filter(o => o.kind === k).length;
     $('status').innerHTML = `<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
   }
@@ -1639,7 +1675,7 @@ td { border-bottom: 1px solid var(--line); }
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set({ name: 'Neues Projekt', rules: model.rules, segs: [], ops: [], beams: [], posts: [] }); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
   $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const m = E.sanitize(JSON.parse(await f.text())); sel = picked = null; View3D.reframe(); set(m); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
@@ -1650,7 +1686,7 @@ td { border-bottom: 1px solid var(--line); }
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); e.shiftKey ? travel(redo, undo) : travel(undo, redo); } if (k === 'y') { e.preventDefault(); travel(redo, undo); } if (k === 's') { e.preventDefault(); $('save').click(); } return; }
-    if (view === 'wand' || view === 'mat') return;
+    if (!DRAWN.includes(view)) return;
     if (k === 'escape') { if (draft || meas) { draft = meas = null; draw(); } else { sel = picked = null; setTool('sel'); } }
     if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); flip(e.shiftKey ? 'hinge' : 'side'); }
     if (k === 'delete' || k === 'backspace') del();
