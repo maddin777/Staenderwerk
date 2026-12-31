@@ -218,7 +218,7 @@ test('Dachflächen je Dachform gegen die geschlossene Formel, auch geglättet', 
     if (roofType !== 'walm') near(F.holz, 14 * 0.06 * (S + 2 * ov - (roofType === 'sattel' ? 0.06 : 0)) * k, 1e-6, name + ' Holz');
     else assert(F.holz / F.deck > 0.09 && F.holz / F.deck < 0.2, name);
   }
-  assert(/keine Dachfläche/.test(teil(haus(8000, 5000, { roofType: 'none' }), 'dach').leer)); assert(/keine Außenwand/.test(teil(E.blank(E.PRESETS.de), 'wand').leer));
+  assert(/kein Dach gewählt/.test(teil(haus(8000, 5000, { roofType: 'none' }), 'dach').leer)); for (const t of ['wand', 'dach']) assert(/keinen geschlossenen Raum/.test(teil(E.blank(E.PRESETS.de), t).leer));
 });
 test('U-Wert, Gewicht und Hinterlüftung einer ganzen Wand, von Hand nachgerechnet', () => {
   const m = haus(5000, 4000, {}, { ops: fenster }), d = E.derive(m), r = A.rechne(m, d, 'wand'), f = r.f, F = d.flaechen.wand; near(f, F.holz / F.gefach, 1e-12, 'Holzanteil');
@@ -240,7 +240,7 @@ test('U-Wert eines ganzen Dachs und leere Gefache, von Hand nachgerechnet', () =
   // hinter der hinterlüfteten Fassade strömt Außenluft durchs leere Gefach: keine ruhende Luft, kein Holz
   const zug = mit('wand', { gefach: { stoff: 'ohne' }, platteAussen: { stoff: 'ohne' } }); near(zug.U, 1 / (0.13 + 0.05 + 0.11538462 + 0.13), 1e-6, 'durchströmtes Gefach'); assert(!/ruhende Luft/.test(texte(zug)));
   // unsinnige Maße aus einer Datei ergeben nie einen U-Wert
-  for (const [t, rules] of [['dach', { rafterH: -100 }], ['dach', { rafterH: 0 }], ['wand', { extDepth: 0 }], ['wand', { t: 0 }]]) { const x = haus(8000, 5000, rules), y = teil(x, t); assert(/^Nicht berechenbar|keine Außenwand/.test(y.leer) && y.U === undefined, JSON.stringify(rules)); }
+  for (const [t, rules] of [['dach', { rafterH: -100 }], ['dach', { rafterH: 0 }], ['wand', { extDepth: 0 }], ['wand', { t: 0 }]]) { const x = haus(8000, 5000, rules), y = teil(x, t); assert(/^Nicht berechenbar/.test(y.leer) && y.U === undefined, JSON.stringify(rules)); }
   assert(/Ohne λ und deshalb im U-Wert weggelassen: Bitumenbahn/.test(texte(mit('dach', { deckung: { stoff: 'bitumen' } })))); assert(!/Ohne λ/.test(texte(r)));
 });
 test('Feuchte: Grenzen, ungünstige µ-Werte und unbekannte Stoffe', () => {
@@ -594,14 +594,14 @@ test('Anzeige von Kosten, CSV und Druck: vollständig, ohne Eingabefelder im Dru
   const src = fs.readFileSync(__dirname + '/app.js', 'utf8').replace(/\r\n/g, '\n'), line = k => src.match(new RegExp(`^  (const|let) ${k} = .*$`, 'm'))[0], fn = k => src.match(new RegExp(`^  function ${k}\\([\\s\\S]*?^  \\}$`, 'm'))[0], plain = h => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   const lauf = m => new Function('E', 'Laender', 'Aufbau', 'model', 'D', `const INK = '#000'; let datei; const download = (n, t) => { datei = [n, t]; };\n${['esc', 'num', 'mm', 'table', 'frost', 'planVon', 'bedarf', 'ausschnitt', 'unten', 'NOTE', 'sec', 'fname', 'dim', 'txt'].map(k => src.includes('  function ' + k + '(') ? fn(k) : line(k)).join('\n')}\n${['flaecheSVG', 'schnittSVG', 'plattenTeil', 'plattenHTML', 'kostenHTML', 'materialHTML', 'schichtHTML', 'grundHTML', 'grundPlan', 'gebaeudeDruck', 'csv'].map(fn).join('\n')}\nreturn { mat: materialHTML(), matDruck: materialHTML(true), druck: gebaeudeDruck('1.1.2027'), csv: k => { csv(k); return datei; } };`)(E, L, A, m, E.derive(m));
   const deutsch = (v, d) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }), zahl = v => +v.replace(',', '.');
-  for (const [i, m0] of [...bunt(), E.blank({ ...E.PRESETS.de, preset: 'de' })].entries()) {
+  for (const [i, m0] of [...bunt(), { ...haus(6000, 4000), segs: E.roomSegs(0, 0, 6000, 4000).slice(0, 3) }, E.blank({ ...E.PRESETS.de, preset: 'de' })].entries()) {   // zuletzt: drei Wände ohne Raum, leer
     const m = { ...m0, preise: i % 2 ? { beton: 150, 'osb-15': 8.5 } : {}, rules: { ...m0.rules, price: i % 2 ? 480 : 0 } }, x = lauf(m), name = [m.rules.roofType, m.bau.fundament, m.bau.art].join(), D = E.derive(m), b = A.bedarf(m, D, m.bau.land ? L.WERTE.AT.frost : null), teile = ['cut', 'buy', 'platten'].map(k => x.csv(k));
     assert(!/undefined|NaN|\[object|\bnull\b|Infinity/.test(x.mat + x.matDruck + x.druck + teile.join()), name); assert(!/<input|<select/.test(x.matDruck + x.druck), name + ' Eingabefeld im Druck'); for (const [, t] of teile) assert(/Keine statische Berechnung, auch nicht für Fundamente/.test(t), name);
     assert.deepStrictEqual(teile.map(t => t[0].split(' ').pop()), ['Zuschnitt.csv', 'Einkauf.csv', 'Plattenteile.csv']); if (!D.walls.length) { assert.strictEqual(x.druck, ''); assert(/Noch nichts geplant/.test(x.mat)); continue; }
     const seiten = x.druck.split('<div class="page sheet">').slice(1); assert.strictEqual(seiten.length, 3, name); for (const s of [...seiten, x.matDruck]) assert(/Keine statische Berechnung!/.test(s), name); assert(!/<details(?! open)/.test(x.druck), 'im Druck ist nichts zugeklappt'); if (D.fundament.fuesse.length) assert(x.druck.includes(D.fundament.fuesse[0].name));
     for (const h of [x.mat, x.matDruck]) { for (const p of b.posten) assert(h.includes(p.name), p.name); assert(plain(h).includes(b.ohne.length === b.posten.length ? 'Summe der Posten mit Preis –' : `Summe der Posten mit Preis ${deutsch(b.summe, 2)} €`), name); assert(h.includes('Ohne Preis und nicht in der Summe')); } for (const p of b.posten) assert(x.mat.includes(`data-preis="${p.key}"`));
     const z = teile[1][1].split('\r\n').map(r => r.split(';')), kosten = z.filter(r => r.length === 6 && r[5] !== '""' && /^[\d,]+$/.test(r[5]) && !/Summe/.test(r[0])); near(kosten.reduce((a, r) => a + zahl(r[5]), 0), b.summe, 0.01, name); for (const r of kosten) near(zahl(r[2]) * zahl(r[4]), zahl(r[5]), zahl(r[5]) * 0.002 + 0.01, name + r[0]);
-    const plan = A.plattenplan(m, D); for (const g of plan.gruppen) assert(z.some(r => r[0].includes(g.name) && +r[2] === g.stueck && /1250×2500/.test(r[1])), g.name); assert.strictEqual(teile[2][1].split('\r\n').length, plan.gruppen.reduce((a, g) => a + g.pos.length, 0) + 2 + plan.hinweise.length);
+    const plan = A.plattenplan(m, D); for (const g of plan.gruppen) assert(z.some(r => r[0].includes(g.name) && +r[2] === g.stueck && /1250×2500/.test(r[1])), g.name); assert.strictEqual(teile[2][1].split('\r\n').length, plan.gruppen.reduce((a, g) => a + g.pos.length, 0) + 2 + plan.hinweise.length + A.luecken(m, D).length + D.issues.length);
   }
   const lang = { ...haus(9000, 8000, { roofType: 'walm', stock: [3000] }), ops: [] }, l = lauf(lang); assert(/fehlen in Bedarf und Kosten/.test(l.mat) && /Achtung: .*fehlen im Einkauf/.test(l.csv('buy')[1]));
   const seite = fs.readFileSync(__dirname + '/index.html', 'utf8'); for (const k of ['roof', 'decke', 'boden', 'beton', 'platten']) assert(seite.includes(`id="show${k}"`), k); assert(/gebaeudeDruck\(date\)/.test(fn('buildPrint')) && /materialHTML\(true\)/.test(fn('buildPrint')));
@@ -616,6 +616,8 @@ test('Reiter „Gebäude“ über drawBau: jede Schicht hat ihre Eingabefelder',
     for (const teil of ['wand', 'dach', 'decke', boden === 'holz' ? 'boden' : 'platte']) for (const platz of E.PLAETZE[teil]) assert(h.includes(`id="s-${teil}-${platz}-stoff"`), `${teil}, ${platz}: Auswahl fehlt`); for (const id of ['s-wand-gefach-lam', 's-wand-folie-sd', 's-wand-fassade-d', 'g-kies', 'b-deckeH', 'f-art', 'f-land', 'f-fundament']) assert(h.includes(`id="${id}"`), id);
   }
   assert(/noch keinen geschlossenen Raum/.test(lauf(offen())) && /stehen neben der Bodenplatte/.test(lauf(offen()))); assert(!/Wähle sie oben bei den Schichten/.test(lauf(offen())));
+  // Was fehlt, steht auch beim Plattenplan, ob mit oder ohne Platten
+  const anbau = haus(6000, 4000); anbau.segs = E.addSegs(anbau.segs, [{ x1: 6000, y1: 2000, x2: 10000, y2: 2000 }]); for (const [m, leerer] of [[offen(), true], [anbau, false]]) { const h = lauf(m).split('<h3>Plattenplan</h3>')[1], l = A.luecken(m, E.derive(m)); assert(l.length); for (const t of l) assert(h.includes(t + '.'), t); assert.strictEqual(/Für die vorhandenen Flächen gibt es keinen Plattenplan/.test(h), leerer); }
 });
 test('Knöpfe „Neu“, Rückgängig und Wiederholen behalten oder leeren alle neuen Felder', () => {
   const { src, fn } = appTeile(), neu = src.match(/^  \$\('new'\)\.onclick = .*$/m)[0], voll = { ...E.example(), bau: { art: 'garten', land: 'DK', fundament: 'punkt' }, grund: { tiefe: 900 }, balken: { decke: 'holz' }, preise: { beton: 9 }, aufbau: { ...leer, wand: { gefach: { stoff: 'hanf' } } } };
@@ -624,11 +626,26 @@ test('Knöpfe „Neu“, Rückgängig und Wiederholen behalten oder leeren alle 
 });
 test('Lücken: was in Mengen und Kosten fehlt, steht in Anzeige und CSV', () => {
   const l = m => A.bedarf(m, E.derive(m)).luecken; assert.deepStrictEqual(l(E.example()), []); assert.deepStrictEqual(l({ ...haus(5000, 4000, { roofType: 'none' }) }), []);
-  const c = l(offen()); assert.strictEqual(c.length, 2); assert(/^Außenwand: Schichten fehlen hier ganz/.test(c[0]) && /^Dach: Schichten fehlen hier ganz/.test(c[1]));
+  const c = l(offen()); assert.deepStrictEqual(c.map(t => t.split(':')[0]), ['Außenwand', 'Dach', 'Fußboden auf der Bodenplatte']); for (const t of c) assert(/fehlen hier\. Es gibt noch keinen geschlossenen Raum$/.test(t), t);
   const frei = haus(6000, 4000); frei.segs = E.addSegs(frei.segs, [{ x1: 6000, y1: 2000, x2: 10000, y2: 2000 }]); assert(l(frei).some(t => /^Außenwand: [\d,]+ m grenzen an keinen Raum/.test(t))); const lehm = { ...haus(5000, 4000), aufbau: { ...leer, wand: { innen: { stoff: 'lehm' } } } }; assert(/„lehm“.*Gipskarton/.test(l(lehm).join()));
   const kaputt = haus(5000, 4000, { panelW: 0 }); assert(/Plattenformat ist ungültig/.test(l(kaputt).join()));
   const { fn, beides } = appTeile(), lauf = m => new Function('E', 'Laender', 'Aufbau', 'model', 'D', `const INK = '#000'; let datei; const download = (n, t) => { datei = t; };\n${['esc', 'num', 'mm', 'table', 'frost', 'planVon', 'bedarf', 'ausschnitt', 'sec', 'fname'].map(beides).join('\n')}\n${['kostenHTML', 'csv'].map(fn).join('\n')}\nreturn { html: kostenHTML(), csv: k => { csv(k); return datei; } };`)(E, L, A, m, E.derive(m));
   const eck = haus(6000, 4000); eck.segs = E.addSegs(eck.segs, E.roomSegs(0, 0, 3000, 7000)); for (const m of [offen(), frei, lehm, kaputt, eck]) { const x = lauf(m), k = x.csv('buy'); for (const t of l(m)) { assert(x.html.includes(t.replace(/&/g, '&amp;')), t); assert(k.includes('Achtung: ' + t), t); } for (const i of E.derive(m).issues) assert(k.includes('Achtung: ' + i.text), i.text); }
+  // Zufallsgrundrisse: Was gewählt ist und bei den Hölzern oder Flächen fehlt, muss genannt sein, in der Anzeige und in allen drei CSV
+  let seed = 11, faelle = { Decke: 0, Dach: 0, Holzboden: 0, 'Fußboden auf der Bodenplatte': 0, Außenwand: 0 }, voll = 0; const rnd = n => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let i = 0; i < 60; i++) {
+    const w = 1000 + rnd(8) * 1000, t = 2000 + rnd(5) * 1000, alle = E.roomSegs(0, 0, w, t), m = { ...haus(5000, 4000, { roofType: ['sattel', 'none', 'pult'][rnd(3)] }), segs: E.addSegs([], i % 3 ? alle.slice(0, 1 + rnd(4)) : [...alle, ...(rnd(2) ? E.roomSegs(0, t, w / 2, t + 3000) : [])]), bau: { art: '', land: '', fundament: ['platte', 'streifen', 'punkt'][rnd(3)] }, balken: { boden: ['holz', 'ohne'][rnd(2)], decke: ['holz', 'ohne'][rnd(2)] } };
+    const D = E.derive(m), hat = r => D.pieces.some(p => r.test(p.role + ' ' + p.wall)), x = lauf(m), da = A.luecken(m, D), soll = [];
+    if (!D.q.living) soll.push('Außenwand'); if (m.rules.roofType !== 'none' && !hat(/Dach$|Sparren/)) soll.push('Dach'); if (m.balken.decke === 'holz' && !hat(/^Deckenbalken/)) soll.push('Decke'); if (m.balken.boden === 'holz' && !hat(/^Bodenbalken/) && !D.q.living) soll.push('Holzboden'); if (m.balken.boden === 'ohne' && m.bau.fundament !== 'punkt' && !D.fundament.platte.length) soll.push('Fußboden auf der Bodenplatte');
+    assert.deepStrictEqual(da.filter(t => /fehlen hier(,|\.)/.test(t) && !/grenzen an/.test(t)).map(t => t.split(':')[0]), soll, `Fall ${i}`); for (const s of soll) faelle[s]++; if (!soll.length) voll++;
+    for (const kind of ['cut', 'buy', 'platten']) { const k = x.csv(kind); for (const t of [...da, ...D.issues.map(q => q.text)]) assert.strictEqual(k.split('Achtung: ' + t.replace(/"/g, '""')).length, 2, `${kind}: ${t}`); assert(/Keine statische Berechnung/.test(k)); } for (const t of da) assert(x.html.includes(t));
+    if (!D.rooms.length) assert(!A.seiten(m, D).some(f => /^boden/.test(f.teil)));
+  }
+  for (const k in faelle) assert(faelle[k] > 3, k + ' ' + faelle[k]); assert(voll > 5);
+  const kurz = { ...haus(5000, 4000), segs: [{ x1: 0, y1: 0, x2: 150, y2: 0 }] }; assert(/Noch nichts geplant.*Außenwand: Platten, Dämmung und Fassade fehlen hier/.test(lauf(kurz).html)); assert(/^Holzboden: .*gezählt sind nur die Balken unter den Wänden/.test(l({ ...offen(), balken: { boden: 'holz' } }).find(t => /^Holz/.test(t))));
+  const eng = (w, cc) => ({ ...haus(w, 3000), balken: { decke: 'holz', deckeCC: cc } }), e1 = eng(300, 1000), D1 = E.derive(e1); assert(/^Decke: .*Zwischen die Wände passt kein Deckenbalken/.test(l(e1).join()) && D1.issues.some(i => /^In Raum 1 \([\d,]+ m²\) passt kein Deckenbalken/.test(i.text)));
+  const zwei = eng(5000, 1000); zwei.segs = E.addSegs(zwei.segs, [{ x1: 220, y1: 0, x2: 220, y2: 3000 }]); assert.strictEqual(E.derive(zwei).issues.filter(i => /passt kein Deckenbalken/.test(i.text)).length, 1); assert.deepStrictEqual(l(zwei), []); assert(!E.derive(eng(5000, 625)).issues.some(i => /passt kein/.test(i.text)));
+  const L2 = haus(6000, 4000); L2.segs = E.addSegs(L2.segs, E.roomSegs(0, 4000, 3000, 7000)); assert(/^Dach: .*nicht rechteckig ist$/.test(l(L2)[0]));
   const hoch = haus(5000, 4000, { height: 3000 }); for (const t of A.plattenplan(hoch, E.derive(hoch)).hinweise) assert(lauf(hoch).csv('platten').includes('Achtung: ' + t)); assert(A.plattenplan(hoch, E.derive(hoch)).hinweise.length);
 });
 test('Plattenfugen ohne Holz dahinter werden gemeldet, und nur diese (gegen die Hölzer selbst abgetastet)', () => {

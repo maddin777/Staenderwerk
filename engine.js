@@ -800,6 +800,7 @@
     const hoch = walls.filter(w => w.good.some(p => (p.kind === 'door' ? 0 : p.sill) + p.h > z0 + EPS)).map(w => w.id); if (hoch.length && holz.length) soft(`Öffnungen in Wand ${hoch.join(', ')} reichen bis in die Deckenbalken`);
     if (z1 < R.height && holz.length) soft(`Deckenbalken liegen ${Math.round(R.height - z1)} mm unter der Wandhöhe, weil die Gratsparren über den Ecken so tief reichen`);
     if (R.roofType === 'flach' && holz.length) soft('Beim Flachdach tragen schon die Dachbalken die Decke, Deckenbalken liegen dann doppelt');
+    const ohne = rooms.flatMap((r, i) => L.some(b => area(r.cells, [b.rect]) < area(r.cells) - 1000) ? [] : [`Raum ${i + 1} (${((r.area || 0)).toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²)`]); if (ohne.length) soft(`In ${ohne.join(', ')} passt kein Deckenbalken zwischen die Wände, dort fehlen Balken`);
     return { holz, issues, z0 };
   }
 

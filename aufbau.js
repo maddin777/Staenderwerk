@@ -130,12 +130,14 @@
     return { innen: A, aussen: A, gefach: A, holz: teil === 'decke' && D.decke ? quer(D.decke.holz) : 0 };
   }
 
+  const RAUMLOS = 'Es gibt noch keinen geschlossenen Raum';
   /* ---------- Alles für ein Bauteil ---------- */
   function rechne(model, D, teil) {
-    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: '' }; if (teil === 'decke' && !D.decke) return { teil, leer: '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
-    if (!F || !(F.gefach > 0)) return { teil, leer: teil === 'dach' ? 'Es gibt keine Dachfläche: kein Dach gewählt oder der Grundriss ist nicht rechteckig.' : teil !== 'wand' ? 'Es gibt noch keinen Raum.' : 'Es gibt noch keine Außenwand um einen Raum.' };
+    const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
+    if (!F || !(F.gefach > 0)) { if (teil === 'dach' && model.rules.roofType === 'none') return { teil, leer: 'Es ist kein Dach gewählt.' }; if (!D.rooms.length) return { teil, leer: RAUMLOS + '.' }; if (teil === 'dach') return { teil, leer: 'Das Dach ist ausgelassen, weil der Grundriss nicht rechteckig ist.' }; }
+    if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenabstand und Raumbreite.' };
     const R = model.rules, dach = teil === 'dach', wand = teil === 'wand', aufPlatte = teil === 'platte', B = root.Engine.balkenOf(model), list = schichten(model, teil), da = list.filter(e => e.m), at = p => list.find(e => e.platz === p), i0 = aufPlatte ? list.length : list.findIndex(e => e.platz === 'gefach');
-    const [tief, maß] = { wand: [R.extDepth, 'Wandtiefe'], dach: [R.rafterH, 'Sparrenhöhe'], boden: [B.bodenH, 'Balkenhöhe'], decke: [B.deckeH, 'Balkenhöhe'], platte: [1, ''] }[teil]; if (!(tief > 0 && (F.holz > 0 || aufPlatte) && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${maß}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
+    const [tief, maß] = { wand: [R.extDepth, 'Wandtiefe'], dach: [R.rafterH, 'Sparrenhöhe'], boden: [B.bodenH, 'Balkenhöhe'], decke: [B.deckeH, 'Balkenhöhe'], platte: [1, ''] }[teil]; if (!(tief > 0 && F.gefach > 0 && (F.holz > 0 || aufPlatte) && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${maß}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
     const f = Math.min(1, F.holz / (dach ? F.deck : F.gefach)), aussenF = dach ? F.deck : F.aussen, hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
     for (const e of list) if (e.fremd) sag(`${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gerechnet wird mit dem Startwert`, 'warn'); else if (e.stumm.length) sag(`${platzName(teil, e.platz)}: Angaben aus der Datei, die nicht zu ${e.m ? e.m.name : 'dieser Schicht'} passen, zählen nicht (${e.stumm.join(', ')})`, 'warn');
 
@@ -250,7 +252,7 @@
     const lang = l => Math.max(...l.map(r => r[3])) - Math.min(...l.map(r => r[1])) > Math.max(...l.map(r => r[2])) - Math.min(...l.map(r => r[0]));
     // Platten auf dem Holzboden liegen quer zu den Bodenbalken
     const laengs = D.boden ? D.boden.holz.filter(p => p.role === 'Bodenbalken').reduce((a, p) => a + (p.box[3] - p.box[0] > p.box[4] - p.box[1] ? 1 : -1) * p.len, 0) : 0, quer = laengs ? laengs > 0 : lang(D.slabRects);
-    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], quer, null, D.boden.holz); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], quer, null, D.boden.holz); }
+    if (D.boden && D.slabRects.length) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], quer, null, D.boden.holz); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], quer, null, D.boden.holz); }
     D.rooms.forEach((r, i) => {
       const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
       if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
@@ -377,10 +379,22 @@
     }
     return out;
   }
+  /* Was in Mengen, Kosten und Listen fehlt, obwohl es gewählt ist, mit Grund. Anzeige und alle drei CSV nennen es */
+  function luecken(model, D) {
+    if (!D.walls.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf' };
+    for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
+      if (teil === 'dach' && R.roofType === 'none') continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
+      if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
+      if (teil === 'wand' && r.flaechen.frei > 0.001) out.push(`Außenwand: ${r.flaechen.frei.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier. Dach, Decke und Boden gibt es nur bei geschlossenen Räumen`);
+      for (const e of r.liste) if (e.fremd) out.push(`${TEIL[teil]}, ${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gezählt ist der Startwert ${e.m ? e.m.name : 'ohne'}`);
+    }
+    if (!(R.panelW > 0 && R.panelH > 0)) out.push('Das Plattenformat ist ungültig, deshalb fehlen alle Platten');
+    return out;
+  }
   /* Einkauf: Platten aus dem Plattenplan, alle anderen Schichten nach Fläche mit Zuschlag, Holz nach gekauften Stangen.
      Preise sind immer eigene Eingaben; ein Posten ohne Preis zählt nicht zur Summe und wird genannt. */
   function bedarf(model, D, zeilen, plan = plattenplan(model, D)) {
-    const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map(), luecken = [];
+    const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map();
     if (D.buy.vol > 0) posten.push({ key: 'holz', name: 'Bauholz, ganze Stangen', orte: [], netto: null, menge: D.buy.vol, einheit: 'm³' });
     for (const g of plan.gruppen) posten.push({ key: g.stoff + '-' + g.d, zeichen: g.zeichen, name: `${g.name}, ${mm(g.d)} mm`, d: g.d, orte: g.orte.map(o => ({ name: o.name, netto: o.netto })), netto: g.netto, menge: g.brutto, stueck: g.stueck, einheit: 'm²' });
     const dazu = (e, ort, A) => {
@@ -388,17 +402,14 @@
       const p = nach.get(key); p.orte.push({ name: ort, netto: A }); p.netto += A; p.menge = p.netto * (1 + R.sheetWaste / 100);
     };
     for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
-      const r = rechne(model, D, teil); if (r.leer !== undefined) { if (r.leer && D.walls.length && !(teil === 'dach' && R.roofType === 'none')) luecken.push(`${TEIL[teil]}: Schichten fehlen hier ganz. ${r.leer.replace(/\.$/, '')}`); continue; }
-      if (teil === 'wand' && r.flaechen.frei > 0.001) luecken.push(`Außenwand: ${mm(r.flaechen.frei)} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier`);
-      for (const e of r.liste) if (e.fremd) luecken.push(`${TEIL[teil]}, ${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gezählt ist der Startwert ${e.m ? e.m.name : 'ohne'}`);
+      const r = rechne(model, D, teil); if (r.leer !== undefined) continue;
       for (const e of r.liste) if (e.m && !e.m.platte) { dazu(e, `${TEIL[teil]}, ${platzName(teil, e.platz)}`, e.flaeche); if (teil === 'wand' && e.platz === 'innen') dazu(e, ORTE.innenwand[2], D.flaechen.wand.innenwand); }
     }
-    if (!(R.panelW > 0 && R.panelH > 0)) luecken.push(plan.hinweise[0]);
     const g = gruendung(model, D, zeilen), n = D.fundament.fuesse.length, je = (z, wort) => `${z} ${wort}${z === 1 ? '' : 'e'}`, raum = (key, name, menge, orte = []) => { if (menge > 1e-9) posten.push({ key, name, orte, netto: null, menge, einheit: 'm³' }); };
     raum('beton', 'Beton', g.beton, [...(g.platte > 1e-9 ? [{ name: `Bodenplatte, ${mm(R.slab)} mm`, netto: g.platte }] : []), ...(g.gruendung > 1e-9 ? [{ name: (g.art === 'punkt' ? je(n, 'Punktfundament') : 'Streifenfundament' + (n ? ' und ' + je(n, 'Einzelfundament') : '')) + `, ${mm(g.masse.tiefe)} mm tief`, netto: g.gruendung }] : [])]);
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
     for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
-    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken };
+    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D) };
   }
-  root.Aufbau = { fremde, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
+  root.Aufbau = { fremde, luecken, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
