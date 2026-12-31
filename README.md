@@ -38,7 +38,8 @@ Alles hier setzt nur Startwerte. Was du selbst einträgst, bleibt erhalten; leer
   Fehlt unter einer Außenwand oder einem Pfosten das Fundament, erscheint ein Hinweis. **Maße und Abstände sind Annahmen, nichts davon ist bemessen.**
 - **Holzboden und Deckenbalken:** mit Querschnitt, Abstand und Spannweite zum Einstellen. Bei Punktfundamenten ist der Holzboden der Startwert.
 - **Schichten** für Außenwand, Dach, Decke, Holzboden und Fußboden: Daraus entstehen U-Wert mit Holzanteil, Gewicht, Flächen und Hinweise zur Feuchte.
-  Zum Erdreich zeigt das Tool keinen U-Wert.
+  Zum Erdreich zeigt das Tool keinen U-Wert. Für **Innenwände** wählst du nur die Dämmung, die Bekleidung folgt der Raumseite der Außenwand.
+  Startwert ist „ohne“, dann steht bei den Mengen, dass die Innenwände ungedämmt gerechnet sind.
 - **Plattenplan:** Verlegung, Teileliste und Zuschnitt für jede Platte. Fugen liegen möglichst auf Stielen, Sparren und Balken,
   Reste werden wiederverwendet. Wo hinter einer Fuge Holz fehlt, etwa neben Fenstern, nennt ein Hinweis die Stelle.
   Nicht geprüft sind die Längsfugen zwischen den Plattenreihen in Dach, Decke und Boden: Dort Nut und Feder oder Querhölzer einplanen.
@@ -46,6 +47,8 @@ Alles hier setzt nur Startwerte. Was du selbst einträgst, bleibt erhalten; leer
 ## Mengen und Kosten
 Der Reiter „Material“ listet Holz, Platten, Dämmung, Bahnen, Fassade, Eindeckung, Beton, Kies und Aushub. **Preise trägst du selbst ein**, das Tool
 hinterlegt keine. Posten ohne Preis zählen nicht zur Summe und werden genannt. Platten kommen aus dem Plattenplan, alles andere zählt nach Fläche mit einstellbarem Zuschlag.
+Trägst du bei einem Baustoff einen anderen Kennwert ein, wird daraus ein eigener Posten mit eigenem Preis. Bis dahin gilt der Preis des gleichen Baustoffs in gleicher Dicke.
+Fehlt etwas, zum Beispiel Dach und Decke ohne geschlossenen Raum, steht es mit Grund bei den Kosten, im Plattenplan und in allen drei CSV-Dateien, dort auch die Hinweise aus der Seitenleiste.
 Zuschnitt, Einkauf und Plattenteile gibt es als CSV. „Neu“ leert auch die Preise, nur der Holzpreis bleibt als Regel stehen.
 
 ## So wird gerechnet
@@ -87,6 +90,12 @@ Gratsparren werden aufgerundet und an der Traufe nachgeschnitten.
 - Obere Rähmlage läuft an Ecken nicht über die Nachbarwand.
 - Platten werden nicht gedreht. Giebel über dem Rähm, Stirnseiten von Boden und Decke und die Plattendicke an Ecken fehlen in Plattenplan und Mengen.
 - Keine Lüftungs- oder Heizungsplanung, keine Schnittstelle zum Holzhandel (nur CSV).
+
+## Speichern und Öffnen
+- Das Tool speichert von selbst im Browser. Geht das nicht, steht es unten in der Fußzeile: Dann die Datei selbst speichern.
+- Unsinnige oder unbekannte Werte aus einer Datei übernimmt das Tool nicht. Es nimmt den Startwert und nennt jede Stelle im Reiter „Gebäude“, bis du „Gelesen“ drückst.
+- Lässt sich eine Datei nicht lesen oder berechnen, bleibt dein bisheriger Stand offen.
+- Häuser über 100 m Länge oder mit sehr vielen verschiedenen Wandachsen lehnt das Tool ab, weil die Rechnung den Browser anhalten würde.
 
 ## Dateien
 `engine.js` Rechenkern ohne Oberfläche, `aufbau.js` Schichten, Fundamentmengen, Platten und Kosten, `laender.js` Länderwerte mit Quellen, `app.js` Oberfläche, `view3d.js` 3D, `index.html` und `style.css` Seite, `test.js` und `test-aufbau.js` Prüfungen (`node test.js`, `node test-aufbau.js`).
