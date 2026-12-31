@@ -2458,7 +2458,7 @@ summary { cursor: pointer; }
   const sec = s => s.replace(/\./g, ',');
   const bedarf = () => Aufbau.bedarf(model, D, frost(), platten()), euro = v => num(v, 2) + '\u00a0€';
   function kostenHTML(druck) {   // Mengen mit Preisfeld; im Druck nur Werte
-    const b = bedarf(), ohne = b.ohne.length, fehlt = D.buy.tooLong.length; luecken = b.luecken.map(t => `<div class="issue">${esc(t)}.</div>`).join(''); if (!b.posten.length) return '<h3>Mengen und Kosten</h3><p>Noch nichts geplant.</p>' + luecken;
+    const b = bedarf(), ohne = b.ohne.length, fehlt = D.buy.tooLong.length, luecken = b.luecken.map(t => `<div class="issue">${esc(t)}.</div>`).join(''); if (!b.posten.length) return '<h3>Mengen und Kosten</h3><p>Noch nichts geplant.</p>' + luecken;
     const zeilen = b.posten.map(p => [
       (p.zeichen ? p.zeichen + ': ' : '') + esc(p.name) + (p.orte.length ? `<small>${p.orte.map(o => `${o.name}: ${num(o.netto, p.einheit === 'm²' ? 1 : 2)} ${p.einheit}`).join('<br>')}</small>` : ''), p.netto === null ? '' : num(p.netto, 1) + '\u00a0m²',
       p.stueck ? `${num(p.stueck)}\u00a0Platten<small>${num(p.menge, 1)} m²</small>` : num(p.menge, p.einheit === 'm²' ? 1 : 2) + '\u00a0' + p.einheit,
