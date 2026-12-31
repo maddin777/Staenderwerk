@@ -428,14 +428,14 @@
     if (!p.gruppen.length) return titel + (fehlt ? '<p>Für die vorhandenen Flächen gibt es keinen Plattenplan.</p>' + fehlt : '<p>Dein Aufbau enthält noch keine Platten.' + (alles ? '' : ' Wähle sie oben bei den Schichten.') + '</p>');
     return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß${alles ? '' : ', das stellst du in der Seitenleiste ein'}. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in möglichst versetzten Reihen. Die Längsfugen zwischen diesen Reihen sind nicht geprüft, plane dort Nut und Feder oder Querhölzer ein. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
       ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${fehlt}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
-      + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
+      + p.gruppen.map(g => { const k = g.key, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
   $('v-bau').addEventListener('click', e => {
     if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); draw(); } if (e.target.dataset.do === 'sichern' && altText !== null) download('Ständerwerk alter Stand.json', altText, 'application/json');
   });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
-    offen.add(k); const g = platten().gruppen.find(g => g.stoff + g.d === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
+    offen.add(k); const g = platten().gruppen.find(g => g.key === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
   }, true);
   function stoffHTML() {   // Quellen aller Baustoffe, damit jeder Wert nachlesbar ist
     const A = Aufbau, q = p => { const s = A.QUELLEN[p[1]]; return `<small><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${esc(s.stand)}</small>`; }, none = '<span class="none">nicht hinterlegt</span>';
@@ -478,7 +478,7 @@
     const zeilen = b.posten.map(p => [
       (p.zeichen ? p.zeichen + ': ' : '') + esc(p.name) + (p.orte.length ? `<small>${p.orte.map(o => `${o.name}: ${num(o.netto, p.einheit === 'm²' ? 1 : 2)} ${p.einheit}`).join('<br>')}</small>` : ''), p.netto === null ? '' : num(p.netto, 1) + '\u00a0m²',
       p.stueck ? `${num(p.stueck)}\u00a0Platten<small>${num(p.menge, 1)} m²</small>` : num(p.menge, p.einheit === 'm²' ? 1 : 2) + '\u00a0' + p.einheit,
-      druck ? (p.preis === null ? '–' : `${num(p.preis, 2)}\u00a0€/${p.einheit}`) : `<span class="k"><input class="n" inputmode="decimal" data-preis="${p.key}" id="p-${p.key}" aria-label="Preis ${esc(p.name)}, Euro je ${p.einheit}" value="${p.preis === null ? '' : String(p.preis).replace('.', ',')}"> €/${p.einheit}</span>`, p.kosten === null ? '–' : euro(p.kosten)]);
+      druck ? (p.preis === null ? '–' : `${num(p.preis, 2)}\u00a0€/${p.einheit}`) : `<span class="k"><input class="n" inputmode="decimal" data-preis="${p.key}" id="p-${p.key}" aria-label="Preis ${esc(p.name)}, Euro je ${p.einheit}" value="${p.preis === null ? '' : String(p.preis).replace('.', ',')}"> €/${p.einheit}</span>${p.gemeinsam ? '<small>gemeinsamer Preis, bis du hier einen eigenen einträgst</small>' : ''}`, p.kosten === null ? '–' : euro(p.kosten)]);
     zeilen.push([`<b>${ohne ? 'Summe der Posten mit Preis' : 'Summe'}</b>`, '', '', '', `<b>${ohne === b.posten.length ? '–' : euro(b.summe)}</b>`]);
     return `<h3>Mengen und Kosten</h3><p class="note">Preise trägst du selbst ein, das Tool hinterlegt keine. Platten kommen aus dem Plattenplan mit ${mm(model.rules.panelW)} × ${mm(model.rules.panelH)} mm, bezahlt wird die ganze Platte. Dämmung, Bretter, Bahnen und Eindeckung zählen nach Fläche mit ${mm(model.rules.sheetWaste)} % Zuschlag, Bauholz nach ganzen Stangen.</p>
     ${table(['Material', '>Fläche', '>Bedarf', '>Preis', '>Kosten'], zeilen)}
@@ -488,7 +488,13 @@
   $('v-mat').addEventListener('change', e => {   // Preise: leer heißt kein Preis
     const k = e.target.dataset.preis; if (!k) return; const t = e.target.value.trim(), v = t === '' ? null : parse(t), id = e.target.id, l = k === 'holz' ? LIM.price : E.PREIS;
     if (v !== null && (!Number.isFinite(v) || v < l[0] || v > l[1])) { flash(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])} €`); drawMat(); return $(id).focus(); }
-    if (k === 'holz') set({ ...model, rules: { ...model.rules, price: v || 0 } }); else { const preise = { ...model.preise }; if (v === null) delete preise[k]; else preise[k] = v; set({ ...model, preise }); }
+    if (k === 'holz') set({ ...model, rules: { ...model.rules, price: v || 0 } }); else {
+      const preise = { ...model.preise }, l = bedarf().posten, p = l.find(q => q.key === k);
+      if (v !== null) preise[k] = v; else if (p && p.gemeinsam) {   // geleert wird der gemeinsame Preis, außer ein sichtbarer Posten trägt ihn selbst
+        const b = l.find(q => q.key === p.basis); if (b) { flash(`Der Preis gilt gemeinsam mit „${b.name}“. Lösch ihn dort oder trag hier einen eigenen ein`); drawMat(); return $(id).focus(); } delete preise[p.basis];
+      } else delete preise[k];
+      set({ ...model, preise });
+    }
     const f = $(id); if (f) f.focus();
   });
   function materialHTML(druck) {

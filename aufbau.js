@@ -96,6 +96,9 @@
       const val = p => p ? p[0] : null;
       Object.assign(e, { m, fest, d: m.daemm ? tief : fest ? B.deck : m.folie || m.flach ? null : v.d || m.d, lam: v.lam || val(m.lam), mu: val(m.mu), rho: v.rho || val(m.rho) });
       if (m.folie) { e.angenommen = v.sd === undefined; e.sd = e.angenommen ? m.sd : v.sd; e.mass = 0; }
+      // Ein anderer Kennwert ist ein anderes Produkt: eigener Posten, eigener Preis. „basis“ trägt den gemeinsamen Preis, der ohne eigenen gilt
+      const std = { lam: val(m.lam), sd: m.sd, kg: m.flach ? val(m.kg) : null, rho: val(m.rho) }, kenn = Object.keys(std).filter(k => v[k] !== undefined && v[k] !== std[k]);
+      e.basis = stoff + (e.d ? '-' + e.d : ''); e.key = e.basis + kenn.map(k => `_${k}${v[k]}`).join(''); e.name = m.name + (kenn.length ? ` (${kenn.map(k => ({ lam: 'λ ', sd: 'sd ' }[k] || '') + v[k].toLocaleString('de-DE', { maximumFractionDigits: 6 }) + { lam: '', sd: ' m', kg: ' kg/m²', rho: ' kg/m³' }[k]).join(', ')})` : '');
       if (v.kg !== undefined) { e.mass = v.kg; e.kgEigen = true; } else if (m.flach) e.mass = val(m.kg); else if (!m.folie) e.mass = e.rho === null ? null : e.rho * e.d / 1000;
       return e;
     });
@@ -364,8 +367,8 @@
     for (const f of seiten(model, D)) {
       const [teil, plaetze, ort] = ORTE[f.teil], list = lagen[teil] || (lagen[teil] = schichten(model, teil)); let bel = null;
       for (const p of plaetze) {
-        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; if (!bel) { bel = belegen(f, W, H); const wo = f.steht ? `${f.name} ${f.teil === 'wandAussen' ? 'außen' : 'innen'}` : f.teil === 'decke' ? `Decke ${f.name}` : ort; if (bel.kreuz) ueber.push(`${wo}: ${bel.kreuz}`); const offen = fugen(f, bel.teile), w = offen.filter(q => q.waagerecht).map(q => q.bei); if (w.length) quer.push(w); for (const q of offen) if (!q.waagerecht) stumm.push(`${wo} bei ${Math.round(q.bei).toLocaleString('de-DE')} mm`); } const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
-        if (!gruppen.has(key)) gruppen.set(key, { stoff: e.stoff, name: e.m.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
+        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; if (!bel) { bel = belegen(f, W, H); const wo = f.steht ? `${f.name} ${f.teil === 'wandAussen' ? 'außen' : 'innen'}` : f.teil === 'decke' ? `Decke ${f.name}` : ort; if (bel.kreuz) ueber.push(`${wo}: ${bel.kreuz}`); const offen = fugen(f, bel.teile), w = offen.filter(q => q.waagerecht).map(q => q.bei); if (w.length) quer.push(w); for (const q of offen) if (!q.waagerecht) stumm.push(`${wo} bei ${Math.round(q.bei).toLocaleString('de-DE')} mm`); } const key = e.key, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
+        if (!gruppen.has(key)) gruppen.set(key, { key, basis: e.basis, stoff: e.stoff, name: e.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
         const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile, platz: p }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); if (!f.holz) g.frei += bel.frei;
       }
     }
@@ -412,9 +415,9 @@
   function bedarf(model, D, zeilen, plan = plattenplan(model, D)) {
     const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map();
     if (D.buy.vol > 0) posten.push({ key: 'holz', name: 'Bauholz, ganze Stangen', orte: [], netto: null, menge: D.buy.vol, einheit: 'm³' });
-    for (const g of plan.gruppen) posten.push({ key: g.stoff + '-' + g.d, zeichen: g.zeichen, name: `${g.name}, ${mm(g.d)} mm`, d: g.d, orte: g.orte.map(o => ({ name: o.name, netto: o.netto })), netto: g.netto, menge: g.brutto, stueck: g.stueck, einheit: 'm²' });
+    for (const g of plan.gruppen) posten.push({ key: g.key, basis: g.basis, zeichen: g.zeichen, name: `${g.name}, ${mm(g.d)} mm`, d: g.d, orte: g.orte.map(o => ({ name: o.name, netto: o.netto })), netto: g.netto, menge: g.brutto, stueck: g.stueck, einheit: 'm²' });
     const dazu = (e, ort, A) => {
-      if (!(A > 0)) return; const key = e.stoff + (e.d ? '-' + e.d : ''); if (!nach.has(key)) { const p = { key, name: e.m.name + (e.d ? `, ${mm(e.d)} mm` : ''), d: e.d, orte: [], netto: 0, menge: 0, einheit: 'm²' }; nach.set(key, p); posten.push(p); }
+      if (!(A > 0)) return; const key = e.key; if (!nach.has(key)) { const p = { key, basis: e.basis, name: e.name + (e.d ? `, ${mm(e.d)} mm` : ''), d: e.d, orte: [], netto: 0, menge: 0, einheit: 'm²' }; nach.set(key, p); posten.push(p); }
       const p = nach.get(key); p.orte.push({ name: ort, netto: A }); p.netto += A; p.menge = p.netto * (1 + R.sheetWaste / 100);
     };
     const notizen = [];   // gerechnet wie gewählt, aber leicht zu übersehen
@@ -425,7 +428,8 @@
     const g = gruendung(model, D, zeilen), n = D.fundament.fuesse.length, je = (z, wort) => `${z} ${wort}${z === 1 ? '' : 'e'}`, raum = (key, name, menge, orte = []) => { if (menge > 1e-9) posten.push({ key, name, orte, netto: null, menge, einheit: 'm³' }); };
     raum('beton', 'Beton', g.beton, [...(g.platte > 1e-9 ? [{ name: `Bodenplatte, ${mm(R.slab)} mm`, netto: g.platte }] : []), ...(g.gruendung > 1e-9 ? [{ name: (g.art === 'punkt' ? je(n, 'Punktfundament') : 'Streifenfundament' + (n ? ' und ' + je(n, 'Einzelfundament') : '')) + `, ${mm(g.masse.tiefe)} mm tief`, netto: g.gruendung }] : [])]);
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
-    for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
+    const hat = k => k !== undefined && Object.prototype.hasOwnProperty.call(preise, k);
+    for (const p of posten) { p.gemeinsam = p.key !== 'holz' && !hat(p.key) && hat(p.basis); const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : hat(p.key) ? preise[p.key] : p.gemeinsam ? preise[p.basis] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
     return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D), notizen };
   }
   root.Aufbau = { fremde, luecken, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };

@@ -81,11 +81,11 @@
     return out;
   }
   /* model.preise: eigene Preise in Euro je m² oder m³, Schlüssel wie in Aufbau.bedarf (Stoff und Dicke, etwa „osb-15“). Startwerte gibt es keine; den Holzpreis führt rules.price. */
-  const PREIS = [0, 100000];
+  const PREIS = [0, 100000], PREISKEY = /^[a-z]{2,30}(-\d{1,4}(\.\d{1,15})?)?(_(lam|sd|kg|rho)\d{1,4}(\.\d{1,20})?(e-\d{1,3})?){0,4}$/;   // Baustoff, Dicke, eigene Kennwerte: osb-15_lam0.1
   function readPreise(p, weg = []) {
     const out = {}; if (p === undefined) return out; if (!p || typeof p !== 'object' || Array.isArray(p)) { weg.push('Preise insgesamt'); return out; }
     if (Object.keys(p).length > 300) weg.push(`Preise: ${Object.keys(p).length - 300} über der Höchstzahl von 300`);
-    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,15})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${wert(k)} = ${wert(v)}`); }
+    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (PREISKEY.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${wert(k)} = ${wert(v)}`); }
     return out;
   }
   function balkenOf(model) {
