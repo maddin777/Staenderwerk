@@ -234,21 +234,24 @@
         const n = f.dir * (raum ? -1 : 1), flip = (f.o === 'h' ? -1 : 1) * n > 0, um = s => flip ? f.s1 - s : s - f.s0, loch = [], raster = [];
         for (const w of an) for (const p of w.good) { const m = E.opPos(p), u = [um(Math.max(f.s0, m - p.w / 2)), um(Math.min(f.s1, m + p.w / 2))].sort((x, y) => x - y), z = p.kind === 'door' ? 0 : p.sill; if (u[1] - u[0] > 0.1) loch.push([u[0], z, u[1], z + p.h]); }
         if (an[0]) for (let s = an[0].a0 + Math.ceil((f.s0 - an[0].a0) / R.cc) * R.cc; s <= f.s1; s += R.cc) raster.push(um(s));
-        out.push({ teil: f.int ? 'innenwand' : teil, name: an.length ? an.map(w => w.id).join(', ') : 'Wandende', blick: 'von ' + (f.o === 'h' ? (n > 0 ? 'Süden' : 'Norden') : n > 0 ? 'Osten' : 'Westen') + ' gesehen', b: len, h: H, plus: [[0, 0, len, H]], minus: loch, raster: raster.sort((p, q) => p - q), steht: true, lage: { o: f.o, c: f.c, s0: f.s0, s1: f.s1, n, flip } });   // n: Seite, zu der die Fläche zeigt
+        const k = f.o === 'h' ? 0 : 1, q = 1 - k, holz = [...an.flatMap(w => w.pieces.filter(p => p.role === 'Sturz')), ...D.walls.flatMap(w => w.pieces).filter(p => p.role !== 'Sturz' && Math.min(Math.abs(p.box[q] - f.c), Math.abs(p.box[q + 3] - f.c)) < 0.5)].map(p => { const s = [um(p.box[k]), um(p.box[k + 3])].sort((x, y) => x - y); return [s[0], p.box[2], s[1], p.box[5]]; });
+        // holz: alles, was die Fläche berührt, an Ecken auch die Querwand. Ein Sturz zählt mit, obwohl er meist etwas zurückspringt
+        out.push({ holz, teil: f.int ? 'innenwand' : teil, name: an.length ? an.map(w => w.id).join(', ') : 'Wandende', blick: 'von ' + (f.o === 'h' ? (n > 0 ? 'Süden' : 'Norden') : n > 0 ? 'Osten' : 'Westen') + ' gesehen', b: len, h: H, plus: [[0, 0, len, H]], minus: loch, raster: raster.sort((p, q) => p - q), steht: true, lage: { o: f.o, c: f.c, s0: f.s0, s1: f.s1, n, flip } });   // n: Seite, zu der die Fläche zeigt
       }
     };
     wand('wandAussen', D.slabRects, [], false); for (const r of D.rooms) wand('wandInnen', r.cells, rects, true);
-    const flach = (teil, name, plus, minus, quer, raster) => {   // liegende Flächen; quer: die Platten liegen mit der langen Seite nach unten statt nach rechts
+    const flach = (teil, name, plus, minus, quer, raster, hoelzer) => {   // liegende Flächen; quer: die Platten liegen mit der langen Seite nach unten statt nach rechts
       if (!da(plus, minus)) return; const x0 = Math.min(...plus.map(r => r[0])), y0 = Math.min(...plus.map(r => r[1])), x1 = Math.max(...plus.map(r => r[2])), y1 = Math.max(...plus.map(r => r[3]));
       const um = quer ? r => [r[1] - y0, r[0] - x0, r[3] - y0, r[2] - x0] : r => [r[0] - x0, r[1] - y0, r[2] - x0, r[3] - y0];
-      out.push({ teil, name, blick: 'von oben gesehen, wie im Grundriss', b: quer ? y1 - y0 : x1 - x0, h: quer ? x1 - x0 : y1 - y0, plus: plus.map(um), minus: minus.map(um), raster: raster ? raster.map(v => v - (quer ? y0 : x0)).filter(v => v > 0).sort((p, q) => p - q) : null, versatz: true, quer });
+      const holz = hoelzer && hoelzer.map(p => um([p.box[0], p.box[1], p.box[3], p.box[4]]));
+      out.push({ holz, teil, name, blick: 'von oben gesehen, wie im Grundriss', b: quer ? y1 - y0 : x1 - x0, h: quer ? x1 - x0 : y1 - y0, plus: plus.map(um), minus: minus.map(um), raster: raster ? raster.map(v => v - (quer ? y0 : x0)).filter(v => v > 0).sort((p, q) => p - q) : null, versatz: true, quer });
     };
     const lang = l => Math.max(...l.map(r => r[3])) - Math.min(...l.map(r => r[1])) > Math.max(...l.map(r => r[2])) - Math.min(...l.map(r => r[0]));
-    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], lang(D.slabRects), null); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], lang(D.slabRects), null); }
+    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], lang(D.slabRects), null, D.boden.holz); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], lang(D.slabRects), null, D.boden.holz); }
     D.rooms.forEach((r, i) => {
       const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
       if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
-      if (D.decke) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null); }
+      if (D.decke) { const h = holz[0], x = h && h.box[3] - h.box[0] >= h.box[4] - h.box[1]; flach('decke', name, r.cells, rects, h ? x : lang(r.cells), h ? holz.map(p => x ? (p.box[1] + p.box[4]) / 2 : (p.box[0] + p.box[3]) / 2) : null, holz); }
     });
     if (D.roofInfo) {   // Dachflächen in ihrer wahren Größe, v von der Traufe zum First
       const { type, L, S, th, alongX: X } = D.roofInfo.geo, ov = D.roofInfo.overhang, cos = Math.cos(th), [x0, y0] = D.foot;
@@ -289,10 +292,24 @@
     const aus = f.minus.map(q => [Math.max(q[0], u0), Math.max(q[1], v0), Math.min(q[2], u1), Math.min(q[3], v1)]).filter(q => q[2] - q[0] > 0.15 && q[3] - q[1] > 0.15), fehlt = (u1 - u0) * (v1 - v0) - t.A;
     return { aus: aus.map(R).sort((p, q) => p[0] - q[0] || p[1] - q[1]), genau: Math.abs(root.Engine.area(aus) - fehlt) < 200, teile: t.rects.map(R).sort((p, q) => p[0] - q[0] || p[1] - q[1]) };
   }
+  const deckt = (l, a, b) => { let bis = a, offen = 0; for (const [p, q] of l.map(r => [Math.max(a, r[0]), Math.min(b, r[1])]).filter(r => r[1] > r[0]).sort((p, q) => p[0] - q[0])) { if (p > bis + 0.5) offen += p - bis; bis = Math.max(bis, q); } return offen + (b > bis + 0.5 ? b - bis : 0); };   // unbedeckte Länge von a bis b
+  function achsen(f, v0, v1) {   // Balkenachsen einer Reihe im Holzboden: zuerst die, die über die ganze Reihe tragen
+    const l = [...new Set(f.holz.filter(r => r[2] - r[0] < r[3] - r[1] && r[3] > v0 && r[1] < v1).map(r => (r[0] + r[2]) / 2))].sort((p, q) => p - q), offen = u => deckt(f.holz.filter(r => r[0] < u + 0.6 && r[2] > u - 0.6).map(r => [r[1], r[3]]), v0, v1);
+    const ganz = l.filter(u => offen(u) < 20); return { ganz, alle: l };
+  }
+  function fugen(f, teile) {   // Fugen zwischen zwei Platten, hinter denen auf mehr als 20 mm kein Holz liegt. An Wänden alle, bei liegenden Platten nur die Stöße an den kurzen Enden
+    if (!f.holz) return []; const R = teile.flatMap((t, i) => (t.rects || []).map(r => ({ i, r }))), out = new Map();
+    for (const k of f.steht ? [0, 1] : [0]) for (const a of R) for (const b of R) {
+      if (a.i === b.i || Math.abs(a.r[k + 2] - b.r[k]) > 0.3) continue; const e = a.r[k + 2], q = 1 - k, von = Math.max(a.r[q], b.r[q]), bis = Math.min(a.r[q + 2], b.r[q + 2]); if (bis - von < 1) continue;
+      const offen = deckt(f.holz.filter(r => r[k] < e + 0.6 && r[k + 2] > e - 0.6).map(r => [r[q], r[q + 2]]), von, bis); if (offen > 20) { const key = k + '|' + Math.round(e); out.set(key, { waagerecht: k === 1, bei: e, offen: offen + (out.has(key) ? out.get(key).offen : 0) }); }
+    }
+    return [...out.values()];
+  }
   function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
     const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0;
     for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) for (let u = 0, first = true; u < f.b - 0.15; first = false) {
       const max = first && f.versatz && n % 2 ? A / 2 : A; let e = Math.min(u + max, f.b);
+      if (e < f.b - 0.15 && f.holz && !f.raster) { const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), r = nah(ganz).filter(x => x <= e + 0.1).pop() || nah(ganz)[0] || nah(alle).filter(x => x <= e + 0.1).pop(); if (r) e = r; }
       if (e < f.b - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
       for (const t of teileIn(f, [u, v, e, Math.min(v + B, f.h)])) { const x = Math.min(A, t.box[2] - t.box[0]), y = Math.min(B, t.box[3] - t.box[1]); teile.push({ ...t, flaeche: f, b: f.steht ? x : y, l: f.steht ? y : x, form: form(f, t) }); }
       u = e;
@@ -313,13 +330,13 @@
   const ORTE = { wandAussen: ['wand', ['platteAussen', 'fassade'], 'Außenwand außen'], wandInnen: ['wand', ['innen', 'platteInnen'], 'Außenwand innen'], innenwand: ['wand', ['innen'], 'Innenwände, beide Seiten'], dachAussen: ['dach', ['platteAussen'], 'Dach außen'], dachInnen: ['dach', ['innen', 'platteInnen'], 'Dach innen'],
     decke: ['decke', ['innen', 'platteAussen'], 'Decke'], bodenOben: ['boden', ['platteInnen'], 'Holzboden oben'], bodenUnten: ['boden', ['platteAussen'], 'Holzboden unten'], fussboden: ['platte', ['platteInnen'], 'Fußboden'] };
   function plattenplan(model, D) {
-    const R = model.rules, W = R.panelW, H = R.panelH, gruppen = new Map(), lagen = {}, hinweise = []; if (!(W > 0 && H > 0)) return { gruppen: [], hinweise, W, H };
+    const R = model.rules, W = R.panelW, H = R.panelH, gruppen = new Map(), lagen = {}, hinweise = [], stumm = [], quer = []; if (!(W > 0 && H > 0)) return { gruppen: [], hinweise: ['Das Plattenformat ist ungültig, deshalb gibt es keinen Plattenplan. Prüf Plattenbreite und Plattenlänge in der Seitenleiste'], W, H };
     for (const f of seiten(model, D)) {
       const [teil, plaetze, ort] = ORTE[f.teil], list = lagen[teil] || (lagen[teil] = schichten(model, teil)); let bel = null;
       for (const p of plaetze) {
-        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; bel = bel || belegen(f, W, H); const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
+        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; if (!bel) { bel = belegen(f, W, H); const wo = f.steht ? `${f.name} ${f.teil === 'wandAussen' ? 'außen' : 'innen'}` : f.teil === 'decke' ? `Decke ${f.name}` : ort; for (const q of fugen(f, bel.teile)) if (q.waagerecht) quer.push(q.bei); else stumm.push(`${wo} bei ${Math.round(q.bei).toLocaleString('de-DE')} mm`); } const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
         if (!gruppen.has(key)) gruppen.set(key, { stoff: e.stoff, name: e.m.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
-        const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile, platz: p }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); g.frei += bel.frei;
+        const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile, platz: p }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); if (!f.holz) g.frei += bel.frei;
       }
     }
     const list = [...gruppen.values()].map((g, i) => {
@@ -330,7 +347,9 @@
       return { ...g, orte: [...g.orte.values()], pos, platten, stueck: platten.length, netto, brutto, verschnitt: brutto - netto };
     });
     const mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), wand = list.some(g => g.orte.some(o => o.flaechen.some(q => q.f.steht))), rest = R.height % H;
-    if (wand && R.height > H + 0.5 && rest > 0.5 && rest < 400) hinweise.push(`Die Wand ist ${mm(R.height)} mm hoch, die Platte ${mm(H)} mm lang: Oben bleibt ein Streifen von ${mm(rest)} mm. Längere Platten sparen ihn. Die Fuge braucht ein Holz dahinter`);
+    if (wand && R.height > H + 0.5 && rest > 0.5 && rest < 400) hinweise.push(`Die Wand ist ${mm(R.height)} mm hoch, die Platte ${mm(H)} mm lang: Oben bleibt ein Streifen von ${mm(rest)} mm. Längere Platten sparen ihn`);
+    if (quer.length) hinweise.push(`An ${quer.length === 1 ? 'einer Wandfläche' : quer.length + ' Wandflächen'} liegt hinter der waagerechten Fuge in ${[...new Set(quer.map(mm))].join(' und ')} mm Höhe kein durchgehendes Holz. Dort Riegel ergänzen`);
+    if (stumm.length) hinweise.push(`Kein Holz oder nur auf einem Teil der Länge hinter ${stumm.length === 1 ? 'einer Fuge' : stumm.length + ' Fugen'}, gemessen ab dem linken Rand der Zeichnung: ${stumm.slice(0, 8).join('; ')}${stumm.length > 8 ? ' und weitere' : ''}. Dort ein Holz ergänzen`);
     const ohne = list.reduce((a, g) => a + g.frei, 0); if (ohne) hinweise.push(`${ohne === 1 ? 'Eine Fuge liegt' : ohne + ' Fugen liegen'} nicht auf einem Holz, weil der Abstand der Hölzer größer ist als die Platte`);
     return { gruppen: list, hinweise, W, H };
   }
@@ -348,7 +367,7 @@
   /* Einkauf: Platten aus dem Plattenplan, alle anderen Schichten nach Fläche mit Zuschlag, Holz nach gekauften Stangen.
      Preise sind immer eigene Eingaben; ein Posten ohne Preis zählt nicht zur Summe und wird genannt. */
   function bedarf(model, D, zeilen, plan = plattenplan(model, D)) {
-    const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map();
+    const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map(), luecken = [];
     if (D.buy.vol > 0) posten.push({ key: 'holz', name: 'Bauholz, ganze Stangen', orte: [], netto: null, menge: D.buy.vol, einheit: 'm³' });
     for (const g of plan.gruppen) posten.push({ key: g.stoff + '-' + g.d, zeichen: g.zeichen, name: `${g.name}, ${mm(g.d)} mm`, d: g.d, orte: g.orte.map(o => ({ name: o.name, netto: o.netto })), netto: g.netto, menge: g.brutto, stueck: g.stueck, einheit: 'm²' });
     const dazu = (e, ort, A) => {
@@ -356,14 +375,17 @@
       const p = nach.get(key); p.orte.push({ name: ort, netto: A }); p.netto += A; p.menge = p.netto * (1 + R.sheetWaste / 100);
     };
     for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
-      const r = rechne(model, D, teil); if (r.leer !== undefined) continue;
+      const r = rechne(model, D, teil); if (r.leer !== undefined) { if (r.leer && D.walls.length && !(teil === 'dach' && R.roofType === 'none')) luecken.push(`${TEIL[teil]}: Schichten fehlen hier ganz. ${r.leer.replace(/\.$/, '')}`); continue; }
+      if (teil === 'wand' && r.flaechen.frei > 0.001) luecken.push(`Außenwand: ${mm(r.flaechen.frei)} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier`);
+      for (const e of r.liste) if (e.fremd) luecken.push(`${TEIL[teil]}, ${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gezählt ist der Startwert ${e.m ? e.m.name : 'ohne'}`);
       for (const e of r.liste) if (e.m && !e.m.platte) { dazu(e, `${TEIL[teil]}, ${platzName(teil, e.platz)}`, e.flaeche); if (teil === 'wand' && e.platz === 'innen') dazu(e, ORTE.innenwand[2], D.flaechen.wand.innenwand); }
     }
+    if (!(R.panelW > 0 && R.panelH > 0)) luecken.push(plan.hinweise[0]);
     const g = gruendung(model, D, zeilen), n = D.fundament.fuesse.length, je = (z, wort) => `${z} ${wort}${z === 1 ? '' : 'e'}`, raum = (key, name, menge, orte = []) => { if (menge > 1e-9) posten.push({ key, name, orte, netto: null, menge, einheit: 'm³' }); };
     raum('beton', 'Beton', g.beton, [...(g.platte > 1e-9 ? [{ name: `Bodenplatte, ${mm(R.slab)} mm`, netto: g.platte }] : []), ...(g.gruendung > 1e-9 ? [{ name: (g.art === 'punkt' ? je(n, 'Punktfundament') : 'Streifenfundament' + (n ? ' und ' + je(n, 'Einzelfundament') : '')) + `, ${mm(g.masse.tiefe)} mm tief`, netto: g.gruendung }] : [])]);
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
     for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
-    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name) };
+    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken };
   }
-  root.Aufbau = { tafeln, bedarf, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
+  root.Aufbau = { tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

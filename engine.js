@@ -83,7 +83,7 @@
   const PREIS = [0, 100000];
   function readPreise(p, weg = []) {
     const out = {}; if (p === undefined) return out; if (!p || typeof p !== 'object' || Array.isArray(p)) { weg.push('Preise insgesamt'); return out; }
-    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,3})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
+    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,15})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
     return out;
   }
   function balkenOf(model) {

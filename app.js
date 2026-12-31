@@ -321,13 +321,13 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke, Fundament oder Preisen aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke, Fundament oder Preisen aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
   function grundHTML(druck) {   // druck: ohne Eingabefelder, alles aufgeklappt
     const F = D.fundament, g = Aufbau.gruendung(model, D, frost()), R = model.rules, land = model.bau.land ? E.LAENDER[model.bau.land] : '', titel = `<h3>Fundament: ${E.FUNDAMENTE[F.art]}</h3>`;
-    if (g.leer) return titel + '<p>Es gibt noch keine Wände, unter denen ein Fundament liegen könnte.</p>';
+    if (g.leer) return titel + (D.walls.length ? '<p>Es gibt noch keinen geschlossenen Raum, deshalb liegt hier keine Bodenplatte.</p>' + D.fundament.issues.map(i => `<div class="issue">${esc(i.text)}.</div>`).join('') : '<p>Es gibt noch keine Wände, unter denen ein Fundament liegen könnte.</p>');
     const feld = (k, label) => `<label class="f"><span>${label} <small>mm</small></span><input data-g="${k}" id="g-${k}" inputmode="decimal" placeholder="${mm(g.masse[k])}" value="${model.grund[k] === undefined ? '' : String(model.grund[k]).replace('.', ',')}"></label>`;
     const tief = feld('tiefe', 'Tiefe unter Gelände'), kies = feld('kies', 'Kies unter der Bodenplatte'), einzeln = F.fuesse.length > 0, felder = F.art === 'platte' ? kies : F.art === 'streifen' ? feld('breite', 'Streifenbreite') + tief + (einzeln ? feld('seite', 'Einzelfundament, Seitenlänge') : '') + (D.boden ? feld('abstand', 'Größter Abstand der Einzelfundamente') : '') + (F.platte.length ? kies : '') : feld('seite', 'Seitenlänge') + feld('abstand', 'Größter Abstand') + tief;
     const m3 = v => num(v, 2) + '\u00a0m³', namen = { streifen: 'Streifen' + (einzeln ? ' und Einzelfundamente' : ''), punkt: `${F.fuesse.length} Punktfundamente` };
@@ -418,7 +418,7 @@
       <h4>${g.zeichen}: Zuschnitt</h4>${ganze ? `<p>${ganze} ${ganze === 1 ? 'Platte bleibt' : 'Platten bleiben'} ganz.${aus ? ` Aus ${aus} weiteren wird nur je ein Teil in voller Größe mit Ausschnitt.` : ''}</p>` : ''}${arten.size ? `<p class="note vor">Grau ist Rest. Sägeschnitt ${mm(model.rules.kerf)} mm.</p><div class="tafeln klein">${[...arten.values()].map(a => schnittSVG(a.b, a.n)).join('')}</div>` : ''}`;
   }
   function plattenHTML(alles) {
-    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + '<p>Dein Aufbau enthält noch keine Platten.' + (alles ? '' : ' Wähle sie oben bei den Schichten.') + '</p>';
+    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + (p.hinweise.length ? `<div class="issue">${esc(p.hinweise[0])}.</div>` : D.walls.length && !D.rooms.length ? '<p>Es gibt noch keinen geschlossenen Raum, deshalb keinen Plattenplan.</p>' : '<p>Dein Aufbau enthält noch keine Platten.' + (alles ? '' : ' Wähle sie oben bei den Schichten.') + '</p>');
     return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß${alles ? '' : ', das stellst du in der Seitenleiste ein'}. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in versetzten Reihen. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
       ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
       + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
@@ -472,7 +472,7 @@
     zeilen.push([`<b>${ohne ? 'Summe der Posten mit Preis' : 'Summe'}</b>`, '', '', '', `<b>${ohne === b.posten.length ? '–' : euro(b.summe)}</b>`]);
     return `<h3>Mengen und Kosten</h3><p class="note">Preise trägst du selbst ein, das Tool hinterlegt keine. Platten kommen aus dem Plattenplan mit ${mm(model.rules.panelW)} × ${mm(model.rules.panelH)} mm, bezahlt wird die ganze Platte. Dämmung, Bretter, Bahnen und Eindeckung zählen nach Fläche mit ${mm(model.rules.sheetWaste)} % Zuschlag, Bauholz nach ganzen Stangen.</p>
     ${table(['Material', '>Fläche', '>Bedarf', '>Preis', '>Kosten'], zeilen)}
-    ${ohne ? `<p>Ohne Preis und nicht in der Summe: ${esc(b.ohne.join('; '))}.</p>` : ''}${fehlt ? `<div class="issue">${fehlt === 1 ? 'Ein Holz ist' : fehlt + ' Hölzer sind'} länger als die längste Lagerlänge und fehlen in Bedarf und Kosten.</div>` : ''}
+    ${ohne ? `<p>Ohne Preis und nicht in der Summe: ${esc(b.ohne.join('; '))}.</p>` : ''}${fehlt ? `<div class="issue">${fehlt === 1 ? 'Ein Holz ist' : fehlt + ' Hölzer sind'} länger als die längste Lagerlänge und fehlen in Bedarf und Kosten.</div>` : ''}${b.luecken.map(t => `<div class="issue">${esc(t)}.</div>`).join('')}
     <p class="note">Nicht enthalten: Fenster, Türen, Verbindungsmittel, Lattung hinter Fassaden, Giebel über dem Rähm, Bewehrung, Schalung, Dachrinnen, Lieferung und Arbeitszeit. Aushub ist das feste Volumen ohne Arbeitsraum und Auflockerung.</p>`;
   }
   $('v-mat').addEventListener('change', e => {   // Preise: leer heißt kein Preis
@@ -501,12 +501,12 @@
   function csv(kind) {
     const c = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : '"' + String(v).replace(/"/g, '""') + '"', R = model.rules, p = platten(), rows = [];
     if (kind === 'cut') rows.push(['Pos', 'Bauteil', 'Querschnitt mm', 'Länge mm', 'Stück', 'Wände'], ...D.cuts.map(g => [g.pos, g.role, sec(g.sec), g.len, g.n, g.walls.join(' ')]));
-    if (kind === 'platten') rows.push(['Teil', 'Platte', 'Dicke mm', 'Breite mm', 'Länge mm', 'Stück', 'Ausschnitt'], ...p.gruppen.flatMap(g => g.pos.map(t => [t.pos, g.name, g.d, t.b, t.l, t.n, ausschnitt(t, '; ')])));
+    if (kind === 'platten') rows.push(['Teil', 'Platte', 'Dicke mm', 'Breite mm', 'Länge mm', 'Stück', 'Ausschnitt'], ...p.gruppen.flatMap(g => g.pos.map(t => [t.pos, g.name, g.d, t.b, t.l, t.n, ausschnitt(t, '; ')])), ...p.hinweise.map(t => ['Achtung: ' + t]));
     if (kind === 'buy') {   // Platten je Stück, sonst je Einheit; ohne Preis bleibt das Feld leer
       const b = bedarf(), leer = v => v === null ? '' : v, stk = R.panelW * R.panelH / 1e6;
       rows.push(['Artikel', 'Abmessung mm', 'Menge', 'Einheit', 'Preis je Einheit €', 'Kosten €'], ...D.buy.list.map(l => ['Bauholz ' + sec(l.sec), sec(l.sec) + '×' + mm(l.stock).replace(/\./g, ''), l.n, 'Stück', '', '']),
         ...b.posten.map(q => [q.key === 'holz' ? 'Bauholz gesamt, Stangen siehe oben' : q.name, q.stueck ? `${mm(R.panelW).replace(/\./g, '')}×${mm(R.panelH).replace(/\./g, '')}` : '', q.stueck || q.menge, q.stueck ? 'Stück' : q.einheit, leer(q.preis === null || !q.stueck ? q.preis : q.preis * stk), leer(q.kosten)]), ['Summe der Posten mit Preis', '', '', '', '', b.summe]);
-      if (b.ohne.length) rows.push(['Ohne Preis, nicht in der Summe: ' + b.ohne.join('; ')]); if (D.buy.tooLong.length) rows.push([`Achtung: ${D.buy.tooLong.length} Hölzer sind länger als die längste Lagerlänge und fehlen hier`]);
+      if (b.ohne.length) rows.push(['Ohne Preis, nicht in der Summe: ' + b.ohne.join('; ')]); rows.push(...[...b.luecken, ...D.issues.map(i => i.text)].map(t => ['Achtung: ' + t]));
     }
     rows.push(['Hinweis: Keine statische Berechnung, auch nicht für Fundamente. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.']);
     download(fname({ cut: ' Zuschnitt.csv', buy: ' Einkauf.csv', platten: ' Plattenteile.csv' }[kind]), '\ufeff' + rows.map(r => r.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');

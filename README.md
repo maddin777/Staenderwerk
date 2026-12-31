@@ -39,7 +39,8 @@ Alles hier setzt nur Startwerte. Was du selbst einträgst, bleibt erhalten; leer
 - **Holzboden und Deckenbalken:** mit Querschnitt, Abstand und Spannweite zum Einstellen. Bei Punktfundamenten ist der Holzboden der Startwert.
 - **Schichten** für Außenwand, Dach, Decke, Holzboden und Fußboden: Daraus entstehen U-Wert mit Holzanteil, Gewicht, Flächen und Hinweise zur Feuchte.
   Zum Erdreich zeigt das Tool keinen U-Wert.
-- **Plattenplan:** Verlegung, Teileliste und Zuschnitt für jede Platte. Fugen liegen auf Stielen, Sparren und Deckenbalken, Reste werden wiederverwendet.
+- **Plattenplan:** Verlegung, Teileliste und Zuschnitt für jede Platte. Fugen liegen möglichst auf Stielen, Sparren und Balken,
+  Reste werden wiederverwendet. Wo hinter einer Fuge Holz fehlt, etwa neben Fenstern, nennt ein Hinweis die Stelle.
 
 ## Mengen und Kosten
 Der Reiter „Material“ listet Holz, Platten, Dämmung, Bahnen, Fassade, Eindeckung, Beton, Kies und Aushub. **Preise trägst du selbst ein**, das Tool
