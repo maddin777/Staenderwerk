@@ -14,7 +14,7 @@
 
   /* ---------- Zustand ---------- */
   let gespeichert = true, altText = null;   // gespeichert: Autospeichern klappt; altText: unlesbarer Stand, von dem es noch keine Kopie gibt
-  const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); gespeichert = true; } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
+  const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); if (!gespeichert) { gespeichert = true; merk(weg); } } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
   /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt. Klappt das Speichern nicht, liegt dort weiter das alte Haus, also bleibt auch dessen Meldung */
   const merk = w => { weg = w; if (altText !== null || !gespeichert) return; try { if (w.length) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
   const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
