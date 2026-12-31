@@ -62,8 +62,8 @@
   const SONST = { boden: { innen: ['dielen'], platteInnen: [...PLATTEN, 'schalung'] }, platte: { innen: ['dielen'] }, decke: { platteAussen: [...PLATTEN, 'schalung'] } };   // andere Auswahl je Bauteil
   const wahl = (teil, platz) => (SONST[teil] && SONST[teil][platz]) || WAHL[platz], pflicht = (teil, platz) => teil === 'boden' && platz === 'platteInnen';   // ohne Platte trägt der Holzboden nichts
   const PLATZ = { innen: 'Raumseite', platteInnen: 'Platte innen', folie: 'Dampfbremse', gefach: 'Gefach', platteAussen: 'Platte außen', fassade: 'Fassade', deckung: 'Eindeckung', daemmung: 'Dämmung', bahn: 'Abdichtung' };
-  const PLATZ_TEIL = { boden: { innen: 'Belag', platteInnen: 'Platte oben', platteAussen: 'Platte unten' }, platte: { innen: 'Belag', platteInnen: 'Platte' }, decke: { platteAussen: 'Platte oben' } }, platzName = (teil, p) => (PLATZ_TEIL[teil] && PLATZ_TEIL[teil][p]) || PLATZ[p];
-  const TEIL = { wand: 'Außenwand', dach: 'Dach', decke: 'Decke', boden: 'Holzboden', platte: 'Fußboden auf der Bodenplatte' };
+  const PLATZ_TEIL = { boden: { innen: 'Belag', platteInnen: 'Platte oben', platteAussen: 'Platte unten' }, platte: { innen: 'Belag', platteInnen: 'Platte' }, decke: { platteAussen: 'Platte oben' }, innenwand: { gefach: 'Dämmung' } }, platzName = (teil, p) => (PLATZ_TEIL[teil] && PLATZ_TEIL[teil][p]) || PLATZ[p];
+  const TEIL = { wand: 'Außenwand', dach: 'Dach', decke: 'Decke', boden: 'Holzboden', platte: 'Fußboden auf der Bodenplatte', innenwand: 'Innenwände' };
   const RICHTUNG = { dach: 'von innen nach außen', wand: 'von innen nach außen', decke: 'von unten nach oben', boden: 'von oben nach unten', platte: 'von oben nach unten' };
 
   /* ---------- Startwerte ----------
@@ -77,7 +77,8 @@
       dach: { ...drin, platteAussen: kalt || flach ? 'schalung' : 'holzfaserplatte', deckung: flach ? 'bitumen' : 'ziegel' },
       decke: { innen: drin.innen, folie: o, gefach: o, platteAussen: o },
       boden: { innen: kalt ? o : 'dielen', platteInnen: 'osb', folie: o, gefach: drin.gefach, platteAussen: kalt ? o : 'holzfaserplatte' },
-      platte: { innen: kalt ? o : 'dielen', platteInnen: kalt ? o : 'spanplatte', daemmung: kalt ? o : 'eps', bahn: kalt ? o : 'bitumen' }
+      platte: { innen: kalt ? o : 'dielen', platteInnen: kalt ? o : 'spanplatte', daemmung: kalt ? o : 'eps', bahn: kalt ? o : 'bitumen' },
+      innenwand: { gefach: o }   // zwischen beheizten Räumen nicht nötig, deshalb nur auf Wunsch
     };
   }
 
@@ -87,7 +88,7 @@
   const fremde = model => Object.keys(TEIL).flatMap(t => schichten(model, t).filter(e => e.fremd).map(e => `Baustoff „${e.fremd}“ (${TEIL[t]}, ${platzName(t, e.platz)})`));   // Baustoffe einer Datei, die das Tool nicht kennt
   /* Wirksame Schichten von innen nach außen: eigene Wahl, sonst Startwert */
   function schichten(model, teil) {
-    const R = model.rules, B = root.Engine.balkenOf(model), tief = { wand: R.extDepth, dach: R.rafterH, boden: B.bodenH, decke: B.deckeH }[teil], own = (model.aufbau && model.aufbau[teil]) || {}, s0 = start(model.bau ? model.bau.art : '', R.roofType)[teil];
+    const R = model.rules, B = root.Engine.balkenOf(model), tief = { wand: R.extDepth, dach: R.rafterH, boden: B.bodenH, decke: B.deckeH, innenwand: R.intDepth }[teil], own = (model.aufbau && model.aufbau[teil]) || {}, s0 = start(model.bau ? model.bau.art : '', R.roofType)[teil];
     return Object.keys(s0).map(platz => {
       const w = own[platz], fest = pflicht(teil, platz), ok = w && ((w.stoff === 'ohne' && !fest) || wahl(teil, platz).includes(w.stoff)), stoff = ok ? w.stoff : s0[platz], m = STOFFE[stoff], v = {};
       const e = { platz, stoff, eigen: !!ok, start: s0[platz], fremd: w && !ok ? w.stoff : '', stumm: [] }; if (!m) return e;
@@ -124,15 +125,28 @@
 
   /* Flächen eines Bauteils in m². Boden und Decke: Holzanteil aus dem Grundriss der Balken */
   function flaechen(D, teil) {
-    if (teil === 'wand' || teil === 'dach') return D.flaechen[teil];
+    if (teil === 'wand' || teil === 'dach' || teil === 'innenwand') return D.flaechen[teil];
     const im = p => D.slabRects.some(r => (p.box[0] + p.box[3]) / 2 > r[0] && (p.box[0] + p.box[3]) / 2 < r[2] && (p.box[1] + p.box[4]) / 2 > r[1] && (p.box[1] + p.box[4]) / 2 < r[3]), quer = l => l.filter(im).reduce((a, p) => a + (p.box[3] - p.box[0]) * (p.box[4] - p.box[1]), 0) / 1e6, A = D.q.living;
     if (teil === 'boden') return D.boden && { innen: A, aussen: D.q.slabArea, gefach: D.q.slabArea, holz: quer(D.boden.holz) };
     return { innen: A, aussen: A, gefach: A, holz: teil === 'decke' && D.decke ? quer(D.decke.holz) : 0 };
   }
 
+  /* Innenwände: nur die Dämmung ist wählbar. Die Beplankung folgt der Raumseite der Außenwand und zählt im Gewicht beidseitig mit. Kein U-Wert, sie trennen beheizte Räume */
+  function innenwaende(model, D) {
+    const teil = 'innenwand', F = flaechen(D, teil), waende = D.walls.filter(w => w.cls !== 'ext'); if (!waende.length) return { teil, leer: '' }; if (!(F.gefach > 0)) return { teil, leer: 'Nicht berechenbar: Die Öffnungen nehmen die ganze Wand ein.' };
+    const list = schichten(model, teil), e = list[0], bekl = schichten(model, 'wand').find(q => q.platz === 'innen'), f = Math.min(1, F.holz / F.gefach), hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
+    if (e.fremd) sag(`${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gerechnet wird mit dem Startwert`, 'warn'); else if (e.stumm.length) sag(`${platzName(teil, e.platz)}: Angaben aus der Datei, die nicht zu ${e.m ? e.m.name : 'dieser Schicht'} passen, zählen nicht (${e.stumm.join(', ')})`, 'warn');
+    if (e.m) { e.flaeche = F.gefach * (1 - f); if (e.mass === null) fehlt.push(e.m.name); else e.kg = e.mass * e.flaeche; } else sag(UNGEDAEMMT);
+    let platten = 0; if (bekl.m) { if (bekl.mass === null) fehlt.push(bekl.m.name); else platten = bekl.mass * D.flaechen.wand.innenwand; sag(`Beide Seiten sind mit ${bekl.m.name} bekleidet wie die Raumseite der Außenwand${bekl.mass === null ? '' : `, das sind ${Math.round(platten).toLocaleString('de-DE')} kg im Gewicht`}`); } else sag('Die Innenwände haben keine Bekleidung, sie folgen der Raumseite der Außenwand');
+    if (fehlt.length) sag(`Ohne Gewicht: ${fehlt.join(', ')}. Die Summe ist deshalb zu klein`, 'warn');
+    const gewicht = { holz: waende.flatMap(w => w.pieces).reduce((a, p) => a + p.sec[0] * p.sec[1] * p.len / 1e9, 0) * holz.rho[0], schichten: (e.kg || 0) + platten, fehlt }; gewicht.summe = gewicht.holz + gewicht.schichten;
+    return { teil, liste: list, f, U: null, gueltig: true, feuchte: null, gewicht, flaechen: F, hinweise };
+  }
+  const UNGEDAEMMT = 'Die Innenwände sind ungedämmt gerechnet';
   const RAUMLOS = 'Es gibt noch keinen geschlossenen Raum';
   /* ---------- Alles für ein Bauteil ---------- */
   function rechne(model, D, teil) {
+    if (teil === 'innenwand') return innenwaende(model, D);
     const F = flaechen(D, teil); if (teil === 'boden' && !D.boden) return { teil, leer: '' }; if (teil === 'decke' && !D.decke) return { teil, leer: root.Engine.balkenOf(model).hatDecke ? RAUMLOS + '.' : '' }; if (teil === 'platte' && (D.boden || !D.fundament.platte.length)) return { teil, leer: '' };
     if (!F || !(F.gefach > 0)) { if (teil === 'dach' && model.rules.roofType === 'none') return { teil, leer: 'Es ist kein Dach gewählt.' }; if (!D.rooms.length) return { teil, leer: RAUMLOS + '.' }; if (teil === 'dach') return { teil, leer: 'Das Dach ist ausgelassen, weil der Grundriss nicht rechteckig ist.' }; }
     if (teil === 'decke' && !D.decke.holz.length) return { teil, leer: 'Zwischen die Wände passt kein Deckenbalken. Prüf Balkenabstand und Raumbreite.' };
@@ -383,8 +397,8 @@
   }
   /* Was in Mengen, Kosten und Listen fehlt, obwohl es gewählt ist, mit Grund. Anzeige und alle drei CSV nennen es */
   function luecken(model, D) {
-    if (!D.walls.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf' };
-    for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
+    if (!D.walls.length) return []; const R = model.rules, B = root.Engine.balkenOf(model), out = [], raumlos = !D.rooms.length, was = { wand: 'Platten, Dämmung und Fassade', dach: 'Dachhölzer und Schichten', decke: 'Balken und Schichten', boden: 'Bodenbalken und Schichten', platte: 'Beton der Bodenplatte und Schichten darauf', innenwand: 'Flächen' };
+    for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte', 'innenwand']) {
       if (teil === 'dach' && R.roofType === 'none') continue; const r = rechne(model, D, teil), platteFehlt = teil === 'platte' && raumlos && !B.hatBoden && D.fundament.art !== 'punkt';
       if (r.leer || platteFehlt) { out.push(`${TEIL[teil]}: ${was[teil]} fehlen hier${teil === 'boden' && raumlos ? ', gezählt sind nur die Balken unter den Wänden' : ''}. ${(r.leer || RAUMLOS).replace(/\.$/, '')}`); continue; } if (r.leer === '') continue;
       if (teil === 'wand' && r.flaechen.frei > 0.001) out.push(`Außenwand: ${r.flaechen.frei.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m grenzen an keinen Raum, deren Platten, Dämmung und Fassade fehlen hier. Dach, Decke und Boden gibt es nur bei geschlossenen Räumen`);
@@ -403,15 +417,16 @@
       if (!(A > 0)) return; const key = e.stoff + (e.d ? '-' + e.d : ''); if (!nach.has(key)) { const p = { key, name: e.m.name + (e.d ? `, ${mm(e.d)} mm` : ''), d: e.d, orte: [], netto: 0, menge: 0, einheit: 'm²' }; nach.set(key, p); posten.push(p); }
       const p = nach.get(key); p.orte.push({ name: ort, netto: A }); p.netto += A; p.menge = p.netto * (1 + R.sheetWaste / 100);
     };
-    for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
-      const r = rechne(model, D, teil); if (r.leer !== undefined) continue;
+    const notizen = [];   // gerechnet wie gewählt, aber leicht zu übersehen
+    for (const teil of ['wand', 'innenwand', 'dach', 'decke', 'boden', 'platte']) {
+      const r = rechne(model, D, teil); if (r.leer !== undefined) continue; if (teil === 'innenwand' && !r.liste[0].m) notizen.push(UNGEDAEMMT + '. Eine Dämmung wählst du im Reiter „Gebäude“');
       for (const e of r.liste) if (e.m && !e.m.platte) { dazu(e, `${TEIL[teil]}, ${platzName(teil, e.platz)}`, e.flaeche); if (teil === 'wand' && e.platz === 'innen') dazu(e, ORTE.innenwand[2], D.flaechen.wand.innenwand); }
     }
     const g = gruendung(model, D, zeilen), n = D.fundament.fuesse.length, je = (z, wort) => `${z} ${wort}${z === 1 ? '' : 'e'}`, raum = (key, name, menge, orte = []) => { if (menge > 1e-9) posten.push({ key, name, orte, netto: null, menge, einheit: 'm³' }); };
     raum('beton', 'Beton', g.beton, [...(g.platte > 1e-9 ? [{ name: `Bodenplatte, ${mm(R.slab)} mm`, netto: g.platte }] : []), ...(g.gruendung > 1e-9 ? [{ name: (g.art === 'punkt' ? je(n, 'Punktfundament') : 'Streifenfundament' + (n ? ' und ' + je(n, 'Einzelfundament') : '')) + `, ${mm(g.masse.tiefe)} mm tief`, netto: g.gruendung }] : [])]);
     raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
     for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
-    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D) };
+    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken: luecken(model, D), notizen };
   }
   root.Aufbau = { fremde, luecken, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

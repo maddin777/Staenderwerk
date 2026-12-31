@@ -41,10 +41,10 @@
      { stoff, d (mm), lam (W/mK), sd (m), kg (kg/m²), rho (kg/m³) }. Fehlt ein Platz, gilt der Startwert aus aufbau.js; stoff 'ohne' heißt bewusst keine Schicht.
      Die Gefachdicke steht nie hier, sie folgt aus Wandtiefe und Sparrenhöhe. */
   const PLAETZE = { wand: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'fassade'], dach: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'deckung'],
-    boden: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen'], platte: ['innen', 'platteInnen', 'daemmung', 'bahn'], decke: ['innen', 'folie', 'gefach', 'platteAussen'] };
+    boden: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen'], platte: ['innen', 'platteInnen', 'daemmung', 'bahn'], decke: ['innen', 'folie', 'gefach', 'platteAussen'], innenwand: ['gefach'] };
   const wert = v => String(v && typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 30);   // fremder Wert, kurz für eine Meldung
   const SCHICHT = { d: [1, 500], lam: [0.01, 5], sd: [0, 2000], kg: [0, 500], rho: [5, 3000] };   // Feld -> erlaubter Bereich
-  const noAufbau = () => ({ wand: {}, dach: {}, boden: {}, platte: {}, decke: {} });
+  const noAufbau = () => ({ wand: {}, dach: {}, boden: {}, platte: {}, decke: {}, innenwand: {} });
   /* Aus einer Datei: nur bekannte Plätze, Stoffnamen nach Muster und Zahlen im Bereich. Was nicht passt, landet als Text in „weg“ und wird angezeigt. */
   function readAufbau(a, weg = []) {
     const out = noAufbau(), obj = o => o && typeof o === 'object' && !Array.isArray(o);
@@ -850,11 +850,11 @@
     }
   }
   function hull(R, walls, rooms, slabRects, roofInfo) {
-    const H = R.height, rects = walls.map(wallRect), q = { aussen: 0, innen: 0, innenwand: 0, gefach: 0, holz: 0, oeffnung: 0, frei: 0 };
+    const H = R.height, rects = walls.map(wallRect), q = { aussen: 0, innen: 0, innenwand: 0, gefach: 0, holz: 0, oeffnung: 0, frei: 0 }, trenn = { gefach: 0, holz: 0 };   // trenn: Ständerwerk der Innenwände ohne Öffnungen und Holz darin
     edges(slabRects, [], l => { q.aussen += l * H; });
     for (const r of rooms) edges(r.cells, rects, (l, x, y) => { const w = walls.find((_, i) => { const c = rects[i]; return x > c[0] && x < c[2] && y > c[1] && y < c[3] && walls[i].cls === 'ext'; }); q[w ? 'innen' : 'innenwand'] += l * H; });
     for (const w of walls) {
-      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; continue; }
+      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; trenn.gefach += w.len * H - op; for (const p of w.pieces) if (p.d0 === 0) trenn.holz += (p.s1 - p.s0) * (p.z1 - p.z0); continue; }
       const iv = [];   // Stücke der Wand, die an einen Raum grenzen
       for (const c of slabRects) { const [p0, p1, s0, s1] = w.o === 'h' ? [c[1], c[3], c[0], c[2]] : [c[0], c[2], c[1], c[3]]; if (w.c > p0 && w.c < p1 && Math.min(s1, w.a1) - Math.max(s0, w.a0) > EPS) iv.push([Math.max(s0, w.a0) - w.a0, Math.min(s1, w.a1) - w.a0]); }
       iv.sort((a, b) => a[0] - b[0]); const run = []; for (const v of iv) { const l = run[run.length - 1]; if (l && v[0] <= l[1] + EPS) l[1] = Math.max(l[1], v[1]); else run.push(v.slice()); }
@@ -871,7 +871,7 @@
       dach = { type, deck: (L + side) * (S + 2 * ov) / cos / 1e6, gefach: L * S / cos / 1e6, innen: (L - 2 * D) * (S - 2 * D) / cos / 1e6, holz: holz / 1e6,
         giebel: (type === 'sattel' ? S * S * tan / 2 : type === 'pult' ? S * S * tan + L * S * tan : 0) / 1e6 };   // Wandflächen über dem Rähm, für die es noch keine Hölzer gibt
     }
-    return { wand: q, dach };
+    trenn.gefach /= 1e6; trenn.holz /= 1e6; return { wand: q, dach, innenwand: trenn };
   }
 
   function derive(model) {
