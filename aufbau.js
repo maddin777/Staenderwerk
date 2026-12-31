@@ -84,6 +84,7 @@
   /* Welche eigenen Werte zu einem Stoff passen. Dämmung im Gefach hat keine eigene Dicke, deshalb Rohdichte statt kg/m² */
   const felder = m => m.folie ? ['sd'] : m.flach ? ['kg'] : m.daemm ? ['lam', 'rho'] : ['d', 'lam', ...(m.rho ? [] : ['kg'])];
 
+  const fremde = model => Object.keys(TEIL).flatMap(t => schichten(model, t).filter(e => e.fremd).map(e => `Baustoff „${e.fremd}“ (${TEIL[t]}, ${platzName(t, e.platz)})`));   // Baustoffe einer Datei, die das Tool nicht kennt
   /* Wirksame Schichten von innen nach außen: eigene Wahl, sonst Startwert */
   function schichten(model, teil) {
     const R = model.rules, B = root.Engine.balkenOf(model), tief = { wand: R.extDepth, dach: R.rafterH, boden: B.bodenH, decke: B.deckeH }[teil], own = (model.aufbau && model.aufbau[teil]) || {}, s0 = start(model.bau ? model.bau.art : '', R.roofType)[teil];
@@ -399,5 +400,5 @@
     for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
     return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name), luecken };
   }
-  root.Aufbau = { tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
+  root.Aufbau = { fremde, tafeln, bedarf, fugen, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

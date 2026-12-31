@@ -2,7 +2,7 @@
 require('./engine.js'); require('./laender.js'); require('./aufbau.js');
 const E = globalThis.Engine, L = globalThis.Laender, A = globalThis.Aufbau, assert = require('assert'), crypto = require('crypto');
 const [part, parts] = (process.argv[2] || '1/1').split('/').map(Number); let n = 0, nr = 0;
-const test = (name, f) => { if (nr++ % parts !== part - 1) return; f(); n++; console.log('ok  ' + name); };
+const test = (name, f) => { if (nr++ % parts !== part - 1) return; const p = f(), gut = () => { n++; console.log('ok  ' + name); }; if (p) offene.push(p.then(gut)); else gut(); }, offene = [];   // offene: Tests, die auf etwas warten
 const copy = m => JSON.parse(JSON.stringify(m));
 
 /* ---------- Alte Dateien ----------
@@ -619,8 +619,8 @@ test('Reiter „Gebäude“ über drawBau: jede Schicht hat ihre Eingabefelder',
 });
 test('Knöpfe „Neu“, Rückgängig und Wiederholen behalten oder leeren alle neuen Felder', () => {
   const { src, fn } = appTeile(), neu = src.match(/^  \$\('new'\)\.onclick = .*$/m)[0], voll = { ...E.example(), bau: { art: 'garten', land: 'DK', fundament: 'punkt' }, grund: { tiefe: 900 }, balken: { decke: 'holz' }, preise: { beton: 9 }, aufbau: { ...leer, wand: { gefach: { stoff: 'hanf' } } } };
-  const app = new Function('E', 'model', `let D, sel, draft, picked, report, weg = [], undo = [], redo = []; const knopf = {}, $ = k => knopf[k] = knopf[k] || {}, View3D = { reframe() {} }, store = () => {}, draw = () => {}, setView = () => {}, fit = () => {}, setTool = () => {};\n${fn('set')}\n${fn('travel')}\n${neu}\nreturn { neu: () => knopf.new.onclick(), undo: () => travel(undo, redo), redo: () => travel(redo, undo), set, model: () => model };`)(E, copy(voll)), felder = m => copy({ bau: m.bau, grund: m.grund, balken: m.balken, preise: m.preise, aufbau: m.aufbau });
-  app.neu(); assert.deepStrictEqual(felder(app.model()), { bau: { art: '', land: '', fundament: '' }, grund: {}, balken: {}, preise: {}, aufbau: copy(E.blank(voll.rules).aufbau) }); app.undo(); assert.deepStrictEqual(app.model(), copy(voll)); app.redo(); assert.deepStrictEqual(app.model().preise, {}); app.undo(); app.set({ ...app.model(), grund: {} }); app.undo(); assert.deepStrictEqual(app.model(), copy(voll));
+  const app = new Function('E', 'model', `let D, sel, draft, picked, report, undo = [], redo = []; const merk = w => { gemerkt = w; }; let gemerkt = null; const knopf = {}, $ = k => knopf[k] = knopf[k] || {}, View3D = { reframe() {} }, store = () => {}, draw = () => {}, setView = () => {}, fit = () => {}, setTool = () => {};\n${fn('set')}\n${fn('travel')}\n${neu}\nreturn { gemerkt: () => gemerkt, neu: () => knopf.new.onclick(), undo: () => travel(undo, redo), redo: () => travel(redo, undo), set, model: () => model };`)(E, copy(voll)), felder = m => copy({ bau: m.bau, grund: m.grund, balken: m.balken, preise: m.preise, aufbau: m.aufbau });
+  app.neu(); assert.deepStrictEqual(app.gemerkt(), []); assert.deepStrictEqual(felder(app.model()), { bau: { art: '', land: '', fundament: '' }, grund: {}, balken: {}, preise: {}, aufbau: copy(E.blank(voll.rules).aufbau) }); app.undo(); assert.deepStrictEqual(app.model(), copy(voll)); app.redo(); assert.deepStrictEqual(app.model().preise, {}); app.undo(); app.set({ ...app.model(), grund: {} }); app.undo(); assert.deepStrictEqual(app.model(), copy(voll));
 });
 test('Lücken: was in Mengen und Kosten fehlt, steht in Anzeige und CSV', () => {
   const l = m => A.bedarf(m, E.derive(m)).luecken; assert.deepStrictEqual(l(E.example()), []); assert.deepStrictEqual(l({ ...haus(5000, 4000, { roofType: 'none' }) }), []);
@@ -672,8 +672,52 @@ test('Holzboden bei L- und U-Form: Reihen enden am Boden, Stöße gezählt wie s
   for (const [w, h] of [[3130, 3000], [4430, 3000], [4430, 3750]]) assert(pruefe(E.addSegs([], E.roomSegs(0, 0, w, h)), 'platte').gruppen.find(g => g.d === 22).pos.every(q => q.l >= 150), `${w}×${h}: Streifen am Rand`);
   assert(haeuser > 150 && kreuze > 50 && streifen <= haeuser / 10, [haeuser, kreuze, streifen].join());
 });
+/* ---------- Vertrag 2: keine stillen Ausfälle ---------- */
+test('Datei: jede Regel wird geprüft, ersetzt und gemeldet; gültige Werte bleiben', () => {
+  const lies = (k, v) => { const f = copy(E.example()), w = []; f.rules[k] = v; const s = E.sanitize(f, w); return { v: s.rules[k], w, s }; }, start = E.PRESETS.de;
+  for (const k in start) if (typeof start[k] === 'number' && k !== 'cut') assert(E.REGELN[k], k + ' ohne Grenzen'); for (const p in E.PRESETS) for (const k in E.REGELN) assert(E.PRESETS[p][k] >= E.REGELN[k][0] && E.PRESETS[p][k] <= E.REGELN[k][1], p + ' ' + k);
+  for (const k in E.REGELN) {
+    const [a, b] = E.REGELN[k]; for (const v of [a, b]) { const r = lies(k, v); assert.strictEqual(r.v, v, k); assert.deepStrictEqual(r.w, [], k); }
+    for (const v of [a - 0.1, b + 0.1, -5000, 1e9, null, '625', 'x', true, [], {}]) { const r = lies(k, v); assert.strictEqual(r.v, start[k], `${k} = ${v}`); assert.strictEqual(r.w.length, 1, `${k} = ${v} nicht gemeldet`); assert(!/undefined/.test(r.w[0]), r.w[0]); }
+  }
+  assert.deepStrictEqual(lies('topPlates', 1.5).w, ['Rähmlagen = 1.5']);
+  for (const [k, gut] of [['roofType', 'walm'], ['ridgeDir', 'y'], ['eave', 'O'], ['cut', 5], ['blocking', false]]) { assert.strictEqual(lies(k, gut).v, gut); assert.deepStrictEqual(lies(k, gut).w, []); for (const v of ['xy', 3, null]) { const r = lies(k, v); assert.strictEqual(r.v, start[k]); assert.strictEqual(r.w.length, 1, k); } }
+  assert.deepStrictEqual(lies('stock', [3000, 100, '4000', 5000]).v, [3000, 5000]); assert.deepStrictEqual(lies('stock', [3000, 100, '4000', 5000]).w, ['Lagerlänge = 100, 4000']); for (const v of [[], [1], 'x', null]) { assert.deepStrictEqual(lies('stock', v).v, start.stock); assert.strictEqual(lies('stock', v).w.length, 1); }
+  assert.deepStrictEqual(lies('erfunden', 1).w, ['Regel erfunden']); const p = lies('preset', 'constructor'); assert.strictEqual(p.v, 'de'); assert.deepStrictEqual(p.w, ['Vorgabe = constructor']);
+  for (const r of [undefined, null, 5, []]) { const w = [], f = { ...copy(E.example()), rules: r }; assert.deepStrictEqual(E.sanitize(f, w).rules, { ...start, preset: 'de' }); assert.deepStrictEqual(w, ['Regeln insgesamt']); }
+});
+test('Datei: unsinnige Regeln lassen die Rechnung nicht hängen', () => {
+  // In eigenem Prozess mit Zeitgrenze: Ein Rückfall würde sonst den ganzen Test anhalten
+  const code = "require('./engine.js');const E=globalThis.Engine;for(const [k,v] of [['pitch',90],['pitch',89.9],['cc',0],['cc',-5],['roofCC',0],['roofCC',-1],['blockMax',0],['blockMax',-1],['t',0],['panelW',0],['topPlates',1e6]]){const f=JSON.parse(JSON.stringify(E.example()));f.rules[k]=v;const n=E.derive(E.sanitize(f,[])).pieces.length;if(n!==384)throw new Error(k+' '+v+' '+n)}";
+  const r = require('child_process').spawnSync(process.execPath, ['--max-old-space-size=300', '-e', code], { cwd: __dirname, timeout: 20000, encoding: 'utf8' }); assert.strictEqual(r.status, 0, r.error ? r.error.message : r.stderr.slice(0, 500));
+});
+test('Datei: Gebäude, Preise, Wände, Öffnungen, Pfetten und fremde Baustoffe werden gemeldet', () => {
+  const lies = more => { const w = [], m = E.sanitize({ ...copy(E.example()), ...more }, w); return { m, w }; };
+  assert.deepStrictEqual(lies({ bau: { art: 'burg', land: 'XX', fundament: 'pfahl', x: 1 } }), { m: E.sanitize({ ...copy(E.example()), bau: { art: '', land: '', fundament: '' } }), w: ['Gebäudeart = burg', 'Land = XX', 'Fundament = pfahl', 'Gebäude, x'] }); assert.deepStrictEqual(lies({ bau: { art: 'constructor' } }).w, ['Gebäudeart = constructor']);
+  assert.deepStrictEqual(lies({ bau: { art: 'garten', land: '', fundament: '' } }).w, []); for (const bau of [null, 5, []]) { assert.strictEqual(lies({ bau }).m.bau.fundament, 'platte'); assert.deepStrictEqual(lies({ bau }).w, ['Gebäude insgesamt']); }
+  const viele = Object.fromEntries(Array.from({ length: 305 }, (_, i) => ['osb-' + (i + 1), 1])); assert.deepStrictEqual(lies({ preise: viele }).w, ['Preise: 5 über der Höchstzahl von 300']); assert.strictEqual(Object.keys(lies({ preise: viele }).m.preise).length, 300);
+  const b = E.example(); assert.deepStrictEqual(lies({ segs: [...b.segs, { x1: 0, y1: 0, x2: 500, y2: 900 }] }).w, ['Wände: 1 schräg oder ohne Länge']); assert.deepStrictEqual(lies({ ops: [...b.ops, { kind: 'tor', o: 'h', x: 1, y: 1, w: 1, h: 1, sill: 0 }] }).w, ['Öffnungen: 1 mit unbekannter Art oder Richtung']);
+  assert.deepStrictEqual(lies({ beams: [{ x1: 0, y1: 0, x2: 900, y2: 0, w: 5, h: 900 }], posts: 'x' }).w, ['Querschnitt 5 mm, begrenzt auf 20', 'Querschnitt 900 mm, begrenzt auf 600', 'Pfosten insgesamt']); assert.deepStrictEqual(lies({ ops: Array.from({ length: 502 }, () => b.ops[0]) }).w, ['Öffnungen: 2 über der Höchstzahl von 500']);
+  for (const segs of [[null], [{ x1: null, y1: 0, x2: 5, y2: 0 }], [{ x1: '0', y1: 0, x2: 5, y2: 0 }]]) assert.throws(() => lies({ segs }), /ungültige Maße/);
+  assert.deepStrictEqual(A.fremde({ ...E.example(), aufbau: { ...leer, wand: { innen: { stoff: 'lehm' } }, dach: { deckung: { stoff: 'gold' } } } }), ['Baustoff „lehm“ (Außenwand, Raumseite)', 'Baustoff „gold“ (Dach, Eindeckung)']); assert.deepStrictEqual(A.fremde(E.example()), []);
+  for (const [k, f] of Object.entries(oldFiles())) { const w = []; E.sanitize(f, w); assert.deepStrictEqual(w, [], k); } for (const m of [E.example(), { ...E.blank(E.PRESETS.us) }]) { const w = [], s = E.sanitize(copy(m), w); assert.deepStrictEqual(w, []); assert.deepStrictEqual(E.sanitize(copy(s)), s); }
+});
+test('Optimieren und Lagerlängen bleiben in den erlaubten Grenzen', () => {
+  for (const height of E.REGELN.height) for (const t of [57, 63]) { const m = E.example(); m.rules = { ...m.rules, height, t }; const o = E.optimize(m, 10).model, w = []; assert.deepStrictEqual(E.sanitize(copy(o), w).rules, o.rules); assert.deepStrictEqual(w, []); }
+  const stock = w => E.derive({ ...haus(w, 4000), rules: { ...haus(w, 4000).rules, stock: [500] } }).issues.map(i => i.stock).filter(Boolean); assert.deepStrictEqual(stock(8000), [2500]); assert(stock(8000)[0] >= E.STOCK[0] && stock(8000)[0] <= E.STOCK[1]);
+});
+test('Meldung zu verworfenen Angaben: beim Öffnen, beim Start, nach dem Neuladen, bis „Gelesen“', async () => {
+  const { src, fn, line } = appTeile(), oeffnen = src.match(/^  \$\('file'\)\.addEventListener.*$/m)[0], klick = src.match(/^  \$\('v-bau'\)\.addEventListener\('click'.*$/m)[0], ende = src.match(/^  model = beginn\(\);.*$/m)[0];
+  const seite = lager => { const los = {}, app = new Function('E', 'Aufbau', 'localStorage', 'los', `let model, D, weg = [], sel, picked, view = '', undo = [], redo = [], report; const KEY = 'k', blitz = [], flash = t => blitz.push(t), draw = () => {}, drawBau = () => {}, View3D = { reframe() {} }, $ = id => ({ addEventListener: (t, f) => { los[id] = f; } });\n${line('store')}\n${fn('set')}\n${line('merk')}\n${line('lies')}\n${line('wegText')}\n${oeffnen}\n${klick}\n${fn('beginn')}\n${ende}\nreturn { weg: () => weg, blitz, model: () => model };`)(E, A, lager, los); return { ...app, datei: o => los.file({ target: { files: [{ text: async () => typeof o === 'string' ? o : JSON.stringify(o) }], value: '' } }), gelesen: () => los['v-bau']({ target: { dataset: { do: 'gelesen' } } }) }; };
+  const lager = () => { const d = new Map(); return { getItem: k => d.has(k) ? d.get(k) : null, setItem: (k, v) => { d.set(k, String(v)); }, removeItem: k => { d.delete(k); }, d }; }, kaputt = { ...copy(E.example()), aufbau: { ...leer, wand: { innen: { stoff: 'lehm' } } } }; kaputt.rules.pitch = 90;
+  const l = lager(); let s = seite(l); assert.deepStrictEqual([s.weg(), s.blitz], [[], []]); await s.datei(kaputt); const soll = ['Dachneigung = 90', 'Baustoff „lehm“ (Außenwand, Raumseite)']; assert.deepStrictEqual(s.weg(), soll); assert(/2 Angaben nicht übernommen/.test(s.blitz[0])); assert.strictEqual(s.model().rules.pitch, 35);
+  s = seite(l); assert.deepStrictEqual(s.weg(), soll); s.gelesen(); assert.deepStrictEqual(s.weg(), []); s = seite(l); assert.deepStrictEqual([s.weg(), s.blitz], [[], []]); await s.datei(kaputt); await s.datei(E.example()); assert.deepStrictEqual(s.weg(), []); await s.datei('{'); assert(/kein gültiges JSON/.test(s.blitz.pop()));
+  const a = lager(); a.setItem('k', JSON.stringify(kaputt)); s = seite(a); assert.deepStrictEqual(s.weg(), soll.slice(0, 1)); assert(/Eine Angabe nicht übernommen/.test(s.blitz[0])); s.gelesen(); assert.deepStrictEqual(seite(a).weg(), []);
+  for (const text of ['{"segs":[null],"ops":[]}', '{', 'null']) { const z = lager(); z.setItem('k', text); z.setItem('k.weg', '{'); s = seite(z); assert(/war nicht lesbar.*k\.defekt/.test(s.weg()[0])); assert.strictEqual(z.d.get('k.defekt'), text); assert.deepStrictEqual(s.model(), E.example()); }
+  const zu = { getItem() { throw new Error('gesperrt'); }, setItem() { throw new Error('gesperrt'); }, removeItem() { throw new Error('gesperrt'); } }; assert.deepStrictEqual(seite(zu).weg(), []);
+});
 test('laender.js und aufbau.js sind in Seite und Weitergabe-Datei enthalten', () => {
   const page = fs.readFileSync(__dirname + '/index.html', 'utf8'), at = f => page.indexOf(`<script src="${f}"></script>`);
   assert(at('laender.js') > 0 && at('laender.js') < at('app.js')); assert(at('aufbau.js') > 0 && at('aufbau.js') < at('app.js')); const all = require('./build.js').html(); assert(all.includes('root.Laender =') && all.includes('root.Aufbau ='));
 });
-console.log(`\n${n} Prüfungen bestanden`);
+Promise.all(offene).then(() => console.log(`\n${n} Prüfungen bestanden`));   // ein Fehler darin beendet den Lauf mit Exit 1

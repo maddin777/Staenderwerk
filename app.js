@@ -14,6 +14,10 @@
 
   /* ---------- Zustand ---------- */
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(model)); } catch (e) { /* ohne Autospeichern weiter */ } };
+  /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt */
+  const merk = w => { weg = w; try { if (w.length) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
+  const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
+  const wegText = w => `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
   function set(m, hist = true) {
     if (hist) { undo.push(JSON.stringify(model)); if (undo.length > 200) undo.shift(); redo = []; }
     report = null; model = m; D = E.derive(model); store(); draw();
@@ -321,7 +325,7 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke, Fundament oder Preisen aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(weg.slice(0, 20).join('; '))}${weg.length > 20 ? ` und ${weg.length - 20} weitere` : ''}.<div class="row"><button data-do="gelesen">Gelesen</button></div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -423,6 +427,7 @@
       ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
       + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
+  $('v-bau').addEventListener('click', e => { if (e.target.dataset.do === 'gelesen') { merk([]); store(); drawBau(); } });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
     offen.add(k); const g = platten().gruppen.find(g => g.stoff + g.d === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
@@ -579,7 +584,7 @@
       + '<h3>Einkauf</h3>' + `<label class="f wide"><span>Lagerlängen <small>mm, mit Semikolon getrennt</small></span><input data-k="stock" id="f-stock" value="${R.stock.map(v => String(v).replace('.', ',')).join('; ')}"></label>` + field('kerf', 'Sägeschnitt', R.kerf) + field('panelW', 'Plattenbreite', R.panelW) + field('panelH', 'Plattenlänge', R.panelH) + field('sheetWaste', 'Zuschlag Dämmung, Bretter', R.sheetWaste, '%') + field('slab', 'Bodenplatte', R.slab) + field('price', 'Holzpreis', R.price, '€/m³');
     $('panel').innerHTML = s;
   }
-  const LIM = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
+  const LIM = E.REGELN;
   const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
   $('panel').addEventListener('change', e => {
     const el = e.target; if (el.id === 'preset') return set({ ...model, rules: { ...E.PRESETS[el.value], preset: el.value, price: model.rules.price, cut: model.rules.cut, roofType: model.rules.roofType, ridgeDir: model.rules.ridgeDir, eave: model.rules.eave, pitch: model.rules.pitch } });
@@ -592,7 +597,7 @@
       return set({ ...model, rules });
     }
     if (el.type === 'checkbox') return set({ ...model, rules: { ...model.rules, [k]: el.checked } });
-    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < 500 || v > 20000)) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
+    if (k === 'stock') { const a = el.value.split(';').map(parse).filter(v => !Number.isNaN(v)); if (!a.length || a.some(v => v < E.STOCK[0] || v > E.STOCK[1])) return bad('Lagerlängen zwischen 500 und 20.000 mm angeben'); return set({ ...model, rules: { ...model.rules, stock: [...new Set(a)].sort((p, q) => p - q) } }); }
     const v = parse(el.value); if (!Number.isFinite(v)) return bad('Bitte eine Zahl eingeben');
     if (/^(beam|post)\./.test(k)) { if (v < 20 || v > 600) return bad('Erlaubt sind 20 bis 600'); const [a, f] = k.split('.'); defs[a] = { ...(a === 'beam' ? beamSize() : postSize()), [f]: v }; return; }
     if (k.startsWith('own.')) {
@@ -650,10 +655,10 @@
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; weg = []; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { sel = picked = null; merk([]); View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const w = [], m = E.sanitize(JSON.parse(await f.text()), w); weg = w; sel = picked = null; View3D.reframe(); set(m); if (w.length) flash('Einige Angaben zu Schichten, Boden, Decke oder Fundament wurden nicht übernommen, siehe Reiter „Gebäude“'); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), m = g.m, w = [...g.w, ...g.fremd]; merk(w); sel = picked = null; View3D.reframe(); set(m); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -676,6 +681,14 @@
   let seen = false; try { seen = !!localStorage.getItem(SEEN); } catch (e) { /* Hinweis zeigen */ }
   if (!seen) dlg.showModal();
 
-  let saved = null; try { const w = []; saved = E.sanitize(JSON.parse(localStorage.getItem(KEY)), w); weg = w; } catch (e) { /* erster Start */ }
-  model = saved || E.example(); D = E.derive(model); draw();
+  function beginn() {   // Gespeicherten Stand holen. Ist er unlesbar, bleibt eine Kopie im Browser, sonst überschriebe ihn die nächste Änderung
+    let text = null, alt = []; try { text = localStorage.getItem(KEY); alt = JSON.parse(localStorage.getItem(KEY + '.weg')); } catch (e) { /* ohne Speicher oder ohne alte Meldung */ }
+    alt = Array.isArray(alt) ? alt.filter(t => typeof t === 'string') : [];
+    if (!text) return E.example();
+    try { const { m, w } = lies(text); merk([...new Set([...alt, ...w])]); return m; } catch (e) {
+      let kopie = ''; try { localStorage.setItem(KEY + '.defekt', text); kopie = `. Eine Kopie liegt im Browserspeicher unter ${KEY}.defekt`; } catch (f) { /* kein Platz für die Kopie */ }
+      merk(['Der gespeicherte Stand war nicht lesbar, deshalb ist das Beispielhaus offen' + kopie]); return E.example();
+    }
+  }
+  model = beginn(); D = E.derive(model); draw(); if (weg.length) flash(wegText(weg));
 })();
