@@ -41,6 +41,7 @@ Alles hier setzt nur Startwerte. Was du selbst einträgst, bleibt erhalten; leer
   Zum Erdreich zeigt das Tool keinen U-Wert.
 - **Plattenplan:** Verlegung, Teileliste und Zuschnitt für jede Platte. Fugen liegen möglichst auf Stielen, Sparren und Balken,
   Reste werden wiederverwendet. Wo hinter einer Fuge Holz fehlt, etwa neben Fenstern, nennt ein Hinweis die Stelle.
+  Nicht geprüft sind die Längsfugen zwischen den Plattenreihen in Dach, Decke und Boden: Dort Nut und Feder oder Querhölzer einplanen.
 
 ## Mengen und Kosten
 Der Reiter „Material“ listet Holz, Platten, Dämmung, Bahnen, Fassade, Eindeckung, Beton, Kies und Aushub. **Preise trägst du selbst ein**, das Tool

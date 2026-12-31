@@ -234,7 +234,7 @@
         const n = f.dir * (raum ? -1 : 1), flip = (f.o === 'h' ? -1 : 1) * n > 0, um = s => flip ? f.s1 - s : s - f.s0, loch = [], raster = [];
         for (const w of an) for (const p of w.good) { const m = E.opPos(p), u = [um(Math.max(f.s0, m - p.w / 2)), um(Math.min(f.s1, m + p.w / 2))].sort((x, y) => x - y), z = p.kind === 'door' ? 0 : p.sill; if (u[1] - u[0] > 0.1) loch.push([u[0], z, u[1], z + p.h]); }
         if (an[0]) for (let s = an[0].a0 + Math.ceil((f.s0 - an[0].a0) / R.cc) * R.cc; s <= f.s1; s += R.cc) raster.push(um(s));
-        const k = f.o === 'h' ? 0 : 1, q = 1 - k, holz = [...an.flatMap(w => w.pieces.filter(p => p.role === 'Sturz')), ...D.walls.flatMap(w => w.pieces).filter(p => p.role !== 'Sturz' && Math.min(Math.abs(p.box[q] - f.c), Math.abs(p.box[q + 3] - f.c)) < 0.5)].map(p => { const s = [um(p.box[k]), um(p.box[k + 3])].sort((x, y) => x - y); return [s[0], p.box[2], s[1], p.box[5]]; });
+        const k = f.o === 'h' ? 0 : 1, q = 1 - k, holz = [...an.flatMap(w => w.pieces.filter(p => p.role === 'Sturz')), ...D.walls.flatMap(w => w.pieces).filter(p => p.role !== 'Sturz' && p.box[q] < f.c + 0.5 && p.box[q + 3] > f.c - 0.5)].map(p => { const s = [um(p.box[k]), um(p.box[k + 3])].sort((x, y) => x - y); return [s[0], p.box[2], s[1], p.box[5]]; });
         // holz: alles, was die Fläche berührt, an Ecken auch die Querwand. Ein Sturz zählt mit, obwohl er meist etwas zurückspringt
         out.push({ holz, teil: f.int ? 'innenwand' : teil, name: an.length ? an.map(w => w.id).join(', ') : 'Wandende', blick: 'von ' + (f.o === 'h' ? (n > 0 ? 'Süden' : 'Norden') : n > 0 ? 'Osten' : 'Westen') + ' gesehen', b: len, h: H, plus: [[0, 0, len, H]], minus: loch, raster: raster.sort((p, q) => p - q), steht: true, lage: { o: f.o, c: f.c, s0: f.s0, s1: f.s1, n, flip } });   // n: Seite, zu der die Fläche zeigt
       }
@@ -247,7 +247,9 @@
       out.push({ holz, teil, name, blick: 'von oben gesehen, wie im Grundriss', b: quer ? y1 - y0 : x1 - x0, h: quer ? x1 - x0 : y1 - y0, plus: plus.map(um), minus: minus.map(um), raster: raster ? raster.map(v => v - (quer ? y0 : x0)).filter(v => v > 0).sort((p, q) => p - q) : null, versatz: true, quer });
     };
     const lang = l => Math.max(...l.map(r => r[3])) - Math.min(...l.map(r => r[1])) > Math.max(...l.map(r => r[2])) - Math.min(...l.map(r => r[0]));
-    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], lang(D.slabRects), null, D.boden.holz); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], lang(D.slabRects), null, D.boden.holz); }
+    // Platten auf dem Holzboden liegen quer zu den Bodenbalken
+    const laengs = D.boden ? D.boden.holz.filter(p => p.role === 'Bodenbalken').reduce((a, p) => a + (p.box[3] - p.box[0] > p.box[4] - p.box[1] ? 1 : -1) * p.len, 0) : 0, quer = laengs ? laengs > 0 : lang(D.slabRects);
+    if (D.boden) { flach('bodenOben', 'ganzer Boden', [...D.slabRects, ...rects], [], quer, null, D.boden.holz); flach('bodenUnten', 'ganzer Boden', D.slabRects, [], quer, null, D.boden.holz); }
     D.rooms.forEach((r, i) => {
       const name = 'Raum ' + (i + 1), holz = D.decke ? D.decke.holz.filter(p => r.cells.some(c => (p.box[0] + p.box[3]) / 2 > c[0] && (p.box[0] + p.box[3]) / 2 < c[2] && (p.box[1] + p.box[4]) / 2 > c[1] && (p.box[1] + p.box[4]) / 2 < c[3])) : [];
       if (!D.boden && D.fundament.platte.length) flach('fussboden', name, r.cells, rects, lang(r.cells), null);
@@ -306,15 +308,19 @@
     return [...out.values()];
   }
   function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
-    const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0;
+    const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0, kreuz = 0, vor = [], reihe = [];
     for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) for (let u = 0, first = true; u < f.b - 0.15; first = false) {
+      if (first) { vor = reihe; reihe = []; }
       const max = first && f.versatz && n % 2 ? A / 2 : A; let e = Math.min(u + max, f.b);
-      if (e < f.b - 0.15 && f.holz && !f.raster) { const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), r = nah(ganz).filter(x => x <= e + 0.1).pop() || nah(ganz)[0] || nah(alle).filter(x => x <= e + 0.1).pop(); if (r) e = r; }
+      if (e < f.b - 0.15 && f.holz && !f.raster) {    // Holzboden: erst ein Balken, der die ganze Reihe trägt, dann Abstand zur Fuge der Reihe davor, dann die längste Platte
+        const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0];
+        e = kurz(frisch(nah(ganz))) || kurz(nah(ganz)) || kurz(frisch(nah(alle))) || kurz(nah(alle)) || e; if (vor.some(y => Math.abs(e - y) < 200)) kreuz++; reihe.push(e);
+      }
       if (e < f.b - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
       for (const t of teileIn(f, [u, v, e, Math.min(v + B, f.h)])) { const x = Math.min(A, t.box[2] - t.box[0]), y = Math.min(B, t.box[3] - t.box[1]); teile.push({ ...t, flaeche: f, b: f.steht ? x : y, l: f.steht ? y : x, form: form(f, t) }); }
       u = e;
     }
-    return { teile, frei };
+    return { teile, frei, kreuz };
   }
   function zuschneiden(teile, W, H, kerf) {   // Teile auf Platten verteilen: große zuerst, jedes in den Rest, in dem am wenigsten übrig bleibt; geschnitten wird immer durch
     const platten = [], frei = [], leg = (r, t) => {
@@ -330,11 +336,11 @@
   const ORTE = { wandAussen: ['wand', ['platteAussen', 'fassade'], 'Außenwand außen'], wandInnen: ['wand', ['innen', 'platteInnen'], 'Außenwand innen'], innenwand: ['wand', ['innen'], 'Innenwände, beide Seiten'], dachAussen: ['dach', ['platteAussen'], 'Dach außen'], dachInnen: ['dach', ['innen', 'platteInnen'], 'Dach innen'],
     decke: ['decke', ['innen', 'platteAussen'], 'Decke'], bodenOben: ['boden', ['platteInnen'], 'Holzboden oben'], bodenUnten: ['boden', ['platteAussen'], 'Holzboden unten'], fussboden: ['platte', ['platteInnen'], 'Fußboden'] };
   function plattenplan(model, D) {
-    const R = model.rules, W = R.panelW, H = R.panelH, gruppen = new Map(), lagen = {}, hinweise = [], stumm = [], quer = []; if (!(W > 0 && H > 0)) return { gruppen: [], hinweise: ['Das Plattenformat ist ungültig, deshalb gibt es keinen Plattenplan. Prüf Plattenbreite und Plattenlänge in der Seitenleiste'], W, H };
+    const R = model.rules, W = R.panelW, H = R.panelH, gruppen = new Map(), lagen = {}, hinweise = [], stumm = [], quer = [], ueber = []; if (!(W > 0 && H > 0)) return { gruppen: [], hinweise: ['Das Plattenformat ist ungültig, deshalb gibt es keinen Plattenplan. Prüf Plattenbreite und Plattenlänge in der Seitenleiste'], W, H };
     for (const f of seiten(model, D)) {
       const [teil, plaetze, ort] = ORTE[f.teil], list = lagen[teil] || (lagen[teil] = schichten(model, teil)); let bel = null;
       for (const p of plaetze) {
-        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; if (!bel) { bel = belegen(f, W, H); const wo = f.steht ? `${f.name} ${f.teil === 'wandAussen' ? 'außen' : 'innen'}` : f.teil === 'decke' ? `Decke ${f.name}` : ort; for (const q of fugen(f, bel.teile)) if (q.waagerecht) quer.push(q.bei); else stumm.push(`${wo} bei ${Math.round(q.bei).toLocaleString('de-DE')} mm`); } const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
+        const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; if (!bel) { bel = belegen(f, W, H); const wo = f.steht ? `${f.name} ${f.teil === 'wandAussen' ? 'außen' : 'innen'}` : f.teil === 'decke' ? `Decke ${f.name}` : ort; if (bel.kreuz) ueber.push(`${wo}: ${bel.kreuz}`); const offen = fugen(f, bel.teile), w = offen.filter(q => q.waagerecht).map(q => q.bei); if (w.length) quer.push(w); for (const q of offen) if (!q.waagerecht) stumm.push(`${wo} bei ${Math.round(q.bei).toLocaleString('de-DE')} mm`); } const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
         if (!gruppen.has(key)) gruppen.set(key, { stoff: e.stoff, name: e.m.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
         const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile, platz: p }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); if (!f.holz) g.frei += bel.frei;
       }
@@ -348,7 +354,8 @@
     });
     const mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), wand = list.some(g => g.orte.some(o => o.flaechen.some(q => q.f.steht))), rest = R.height % H;
     if (wand && R.height > H + 0.5 && rest > 0.5 && rest < 400) hinweise.push(`Die Wand ist ${mm(R.height)} mm hoch, die Platte ${mm(H)} mm lang: Oben bleibt ein Streifen von ${mm(rest)} mm. Längere Platten sparen ihn`);
-    if (quer.length) hinweise.push(`An ${quer.length === 1 ? 'einer Wandfläche' : quer.length + ' Wandflächen'} liegt hinter der waagerechten Fuge in ${[...new Set(quer.map(mm))].join(' und ')} mm Höhe kein durchgehendes Holz. Dort Riegel ergänzen`);
+    if (quer.length) hinweise.push(`An ${quer.length === 1 ? 'einer Wandfläche' : quer.length + ' Wandflächen'} liegt hinter der waagerechten Fuge in ${[...new Set(quer.flat())].sort((a, b) => a - b).map(mm).join(' und ')} mm Höhe kein durchgehendes Holz. Dort Riegel ergänzen`);
+    if (ueber.length) hinweise.push(`Stöße, die nicht gegen die Nachbarreihe versetzt sind, weil dort kein anderer Balken trägt: ${ueber.join('; ')}`);
     if (stumm.length) hinweise.push(`Kein Holz oder nur auf einem Teil der Länge hinter ${stumm.length === 1 ? 'einer Fuge' : stumm.length + ' Fugen'}, gemessen ab dem linken Rand der Zeichnung: ${stumm.slice(0, 8).join('; ')}${stumm.length > 8 ? ' und weitere' : ''}. Dort ein Holz ergänzen`);
     const ohne = list.reduce((a, g) => a + g.frei, 0); if (ohne) hinweise.push(`${ohne === 1 ? 'Eine Fuge liegt' : ohne + ' Fugen liegen'} nicht auf einem Holz, weil der Abstand der Hölzer größer ist als die Platte`);
     return { gruppen: list, hinweise, W, H };
