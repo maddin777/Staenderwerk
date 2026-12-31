@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   let T, scene, cam, ctl, ren, sun, box, host, cb, mesh, items = [], hit = [], extra, anim = null, ready = null, framed = false, queued = false, data, dead = false;
-  const M = 0.001, COL = { Sturz: 0xcf9550, Schwelle: 0xc99a62, Rähm: 0xdcae74, Querriegel: 0xe9c48f, Sparren: 0xd9a868, Firstbohle: 0xc68c48, Gratsparren: 0xc68c48, Schifter: 0xe0b47a, Dachbalken: 0xd9a868, Pfette: 0xc68c48, Unterzug: 0xc68c48, Pfosten: 0xb98246, Mittelpfette: 0xc68c48, Kehlbalken: 0xe2b77d };
+  const M = 0.001, COL = { Sturz: 0xcf9550, Schwelle: 0xc99a62, Rähm: 0xdcae74, Querriegel: 0xe9c48f, Sparren: 0xd9a868, Firstbohle: 0xc68c48, Gratsparren: 0xc68c48, Schifter: 0xe0b47a, Dachbalken: 0xd9a868, Pfette: 0xc68c48, Unterzug: 0xc68c48, Pfosten: 0xb98246, Mittelpfette: 0xc68c48, Kehlbalken: 0xe2b77d, Randbalken: 0xb98246, Bodenträger: 0xb98246, Bodenbalken: 0xc99a62, Auflagerholz: 0xb98246, Deckenbalken: 0xdcae74 };
 
   const render = () => { if (queued || !ren) return; queued = true; requestAnimationFrame(() => { queued = false; step(); }); };
   function step() {
@@ -62,12 +62,12 @@
       c.setHex(p.own && p.own === opt.sel ? 0xc8321a : COL[p.role] || 0xe3b57c); const v = ((i * 7919) % 17 - 8) / 150; c.offsetHSL(0, 0, v); mesh.setColorAt(i, c);
     });
     scene.add(mesh);
-    const slabH = opt.slab * M;
-    scene.userData.ground.position.y = -slabH - 0.002;
-    const F = d.fundament, beton = [...F.platte, ...F.steg.filter(r => Engine.area([r], F.platte) > 1000), ...(F.art === 'punkt' ? F.fuesse.map(f => f.rect) : [])];   // sichtbar ist nur, was über dem Gelände liegt
+    const slabH = opt.slab * M, u = (opt.u || 0) * M;   // u: Dicke des Holzbodens über dem Beton
+    scene.userData.ground.position.y = -u - slabH - 0.002;
+    const F = d.fundament, beton = [...F.platte, ...F.steg.filter(r => Engine.area([r], F.platte) > 1000), ...(F.platte.length ? [] : F.fuesse.map(f => f.rect))];   // sichtbar ist nur, was über dem Gelände liegt
     for (const [i, r] of beton.entries()) {
       const m = new T.Mesh(box, new T.MeshStandardMaterial({ color: 0xbdbbb5, roughness: 1 }));
-      m.scale.set((r[2] - r[0]) * M, slabH, (r[3] - r[1]) * M); m.position.set((r[0] + r[2]) / 2 * M, -slabH / 2 - i * 1e-5, (r[1] + r[3]) / 2 * M);
+      m.scale.set((r[2] - r[0]) * M, slabH, (r[3] - r[1]) * M); m.position.set((r[0] + r[2]) / 2 * M, -u - slabH / 2 - i * 1e-5, (r[1] + r[3]) / 2 * M);
       m.receiveShadow = true; extra.add(m);
     }
     for (const w of d.walls) {   // unsichtbare Flächen zum Anklicken der Wände
@@ -100,7 +100,7 @@
     if (!mesh || !items.length) return;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const wi = new Map(data.walls.map((w, i) => [w.id, i]));
-    const order = items.map((p, i) => ({ i, k: p.roof ? 1e6 + ORD.indexOf(p.role) * 1e4 + (p.roof.c[0] + p.roof.c[1]) / 10 : p.own ? 9e5 + ORD.indexOf(p.role) * 1e3 + (p.box[0] + p.box[1]) / 100 : (p.role === 'Schwelle' ? 0 : 1000) + (wi.get(p.wall) || 0) * 1000 + ORD.indexOf(p.role) * 50 + p.s0 / 1000 })).sort((a, b) => a.k - b.k);
+    const order = items.map((p, i) => ({ i, k: p.wall === 'Boden' ? -1e6 + ['Randbalken', 'Auflagerholz', 'Bodenträger', 'Bodenbalken'].indexOf(p.role) * 1e5 + p.box[0] + p.box[1] : p.wall === 'Decke' ? 8e5 + (p.box[0] + p.box[1]) / 100 : p.roof ? 1e6 + ORD.indexOf(p.role) * 1e4 + (p.roof.c[0] + p.roof.c[1]) / 10 : p.own ? 9e5 + ORD.indexOf(p.role) * 1e3 + (p.box[0] + p.box[1]) / 100 : (p.role === 'Schwelle' ? 0 : 1000) + (wi.get(p.wall) || 0) * 1000 + ORD.indexOf(p.role) * 50 + p.s0 / 1000 })).sort((a, b) => a.k - b.k);
     anim = { order, t0: performance.now(), total: 6500, fall: 650, m: new T.Matrix4(), done: -1 };
     render();
   }
