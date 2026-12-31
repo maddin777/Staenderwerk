@@ -5,8 +5,8 @@ Wandpläne, Zuschnitt- und Einkaufsliste. Idee nach dem Tool „FRAME“ von Lin
 
 > [!CAUTION]
 > # KEINE STATIK!
-> **Dieses Tool enthält keinerlei statische Berechnungen.** Holzquerschnitte, Abstände, Stürze, Pfetten, Pfosten und das ganze
-> Dach sind nur Annahmen für die Planung. **Alles muss vor dem Einkauf und vor dem Bauen von einer Fachperson geprüft werden**
+> **Dieses Tool enthält keinerlei statische Berechnungen.** Holzquerschnitte, Abstände, Stürze, Pfetten, Pfosten, das ganze
+> Dach und alle Fundamente sind nur Annahmen für die Planung. **Alles muss vor dem Einkauf und vor dem Bauen von einer Fachperson geprüft werden**
 > (Statik oder Zimmerei), auch wenn das Tool keinen Fehler meldet. Nutzung auf eigene Verantwortung.
 >
 > Ebenfalls nicht geprüft: Schnee- und Windlasten, Aussteifung, Verankerung, Fundament, Brand-, Wärme- und Feuchteschutz, Baugenehmigung.

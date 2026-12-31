@@ -58,7 +58,15 @@
     }
     return out;
   }
-  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau() });
+  /* model.grund: eigene Maße des Fundaments in mm, leer = Startwert. Die Startwerte sind Annahmen ohne Bemessung; die Tiefe (unter Gelände) löst aufbau.js auf. */
+  const GRUND = { breite: [200, 1500], seite: [200, 1500], abstand: [500, 4000], tiefe: [100, 2500], kies: [0, 1000] };   // Feld -> erlaubter Bereich
+  const GRUND0 = { breite: 400, seite: 400, abstand: 1500, kies: 200 };
+  function readGrund(g, weg = []) {
+    const out = {}; if (g === undefined) return out; if (!g || typeof g !== 'object' || Array.isArray(g)) { weg.push('Fundament insgesamt'); return out; }
+    for (const k of Object.keys(g)) { const l = Object.keys(GRUND).includes(k) && GRUND[k], v = g[k]; if (l && typeof v === 'number' && v >= l[0] && v <= l[1]) out[k] = v; else weg.push(`Fundament, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
+    return out;
+  }
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau(), grund: {} });
 
   function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
     const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
@@ -632,7 +640,7 @@
     }
     const autos = roofPieces.filter(p => /^(Mittelpfette|Pfette|Firstbohle)$/.test(p.role)).map(p => { const box = roofBox(p); return { box, o: Math.abs(p.roof.dir[0]) > 0.5 ? 'h' : 'v', p, role: p.role }; });
     bars.push(...autos);
-    const lone = [], gone = [], stuck = [], bare = [], outside = [];
+    const lone = [], gone = [], stuck = [], bare = [];
     const posts = (model.posts || []).map((p, i) => {
       const q = { id: p.id, name: 'S' + (i + 1), x: p.x, y: p.y, w: p.w, d: p.d }, r = [p.x - p.w / 2, p.y - p.d / 2, p.x + p.w / 2, p.y + p.d / 2]; q.rect = r;
       const on = walls.find((w, k) => { const c = rects[k]; return p.x > c[0] && p.x < c[2] && p.y > c[1] && p.y < c[3]; });
@@ -642,7 +650,6 @@
       if (q.z1 - q.z0 < 50) { gone.push(q.name); q.stud = !!on; return q; }
       if (!up) lone.push(q.name);
       if (on) { const h = on.o === 'h', s = h ? p.x - on.a0 : p.y - on.a0, half = (h ? p.w : p.d) / 2; if (!on.pieces.some(k => /^(Stiel|Sturzstiel)$/.test(k.role) && k.s0 < s + half && k.s1 > s - half)) bare.push(`${q.name} (${on.id})`); }
-      else if (foot && !over(r, foot, 0)) outside.push(q.name);
       q.len = r1(q.z1 - q.z0); q.box = [r[0], r[1], q.z0, r[2], r[3], q.z1];
       pieces.push({ role: 'Pfosten', sec: [Math.min(p.w, p.d), Math.max(p.w, p.d)], len: q.len, wall: 'Innen', own: p.id, box: q.box }); return q;
     });
@@ -650,7 +657,6 @@
     if (gone.length) soft(`Pfosten ${list(gone)}: Wand ohne Pfette darüber, dort gibt es nur einen Stiel in der Wand`);
     if (lone.length) soft(`Über Pfosten ${list(lone)} liegt keine Pfette, Länge bis zur Wandhöhe`);
     if (bare.length) soft(`Pfosten ${list(bare)} ${bare.length > 1 ? 'stehen' : 'steht'} über einer Öffnung oder am Wandende ohne Stiel darunter, bitte verschieben oder den Sturz dafür bemessen`);
-    if (outside.length) soft(`Pfosten ${list(outside)} ${outside.length > 1 ? 'stehen' : 'steht'} neben der Bodenplatte, dort fehlt ein Fundament`);
 
     // Auflager: Pfosten unter dem Teil, oder die Wand, an der es endet bzw. auf der es liegt
     const held = bar => {
@@ -673,6 +679,37 @@
     });
     for (const [k, n] of hits) { const [a, r] = k.split('|'); if (r === 'Mittelpfette' && a.startsWith('Pfette')) issues.push({ text: `${a} liegt auf der automatischen Mittelpfette, ersetzt sie aber nicht: Sie muss unter allen gestoßenen Sparren dieser Dachseite durchlaufen` }); else soft(`${a} trifft auf ${n > 1 ? n + ' Hölzer' : 'ein Holz'} (${r}), dort ausklinken oder verschieben`); }
     return { pieces, issues, posts, autos };
+  }
+
+  /* ---------- Fundament im Grundriss ----------
+     platte: Rechtecke der Bodenplatte (bei Punktfundamenten keine). streifen: unter jeder Außenwand, mittig auf der Achse und an jedem Ende
+     eine halbe Breite weiter, damit Ecken gefüllt sind. fuesse: Einzelfundamente unter Pfosten, bei Punktfundamenten auch unter allen Wänden an
+     Ecken, Anschlüssen und dazwischen. steg: Beton vom Gelände bis zur Schwelle, wo keine Platte liegt.
+     Der Grundriss des Hauses (slabRects, foot) bleibt davon unberührt, daran hängen Dach und Hüllflächen. */
+  function fundament(model, art, walls, slabRects, posts) {
+    const g = { ...GRUND0, ...model.grund }, F = { art, masse: g, platte: art === 'punkt' ? [] : slabRects, streifen: [], steg: [], fuesse: [] }, issues = [];
+    const ground = posts.filter(p => p.box && !p.on), ext = walls.filter(w => w.cls === 'ext'), list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' und ' + a[a.length - 1] : a[0];
+    const nackt = (r, unter) => area([r], unter) > 1000, sq = (x, y, s) => [x - s / 2, y - s / 2, x + s / 2, y + s / 2], b = g.breite / 2;
+    const fuss = (x, y, wer) => { const f = F.fuesse.find(q => Math.abs(q.x - x) < 1 && Math.abs(q.y - y) < 1); if (f) { if (!f.wer.includes(wer)) f.wer.push(wer); } else F.fuesse.push({ x: r1(x), y: r1(y), rect: sq(x, y, g.seite), wer: [wer] }); };
+    if (art === 'streifen') for (const w of ext) { F.streifen.push(w.o === 'h' ? [w.n0 - b, w.c - b, w.n1 + b, w.c + b] : [w.c - b, w.n0 - b, w.c + b, w.n1 + b]); F.steg.push(wallRect(w)); }
+    if (art === 'punkt') for (const w of walls) {
+      const st = uniq([w.n0, ...w.joints.map(j => j.pos), w.n1]);
+      st.forEach((s, i) => { const n = i ? Math.ceil((s - st[i - 1]) / g.abstand - 1e-9) : 1; for (let k = 1; k <= n; k++) { const at = i ? st[i - 1] + (s - st[i - 1]) * k / n : s; fuss(w.o === 'h' ? at : w.c, w.o === 'h' ? w.c : at, w.id); } });
+    }
+    if (art !== 'platte') for (const p of ground) { fuss((p.rect[0] + p.rect[2]) / 2, (p.rect[1] + p.rect[3]) / 2, 'Pfosten ' + p.name); if (art === 'streifen') F.steg.push(p.rect); }
+    F.fuesse.sort((p, q) => p.y - q.y || p.x - q.x).forEach((f, i) => { f.name = 'F' + (i + 1); });
+
+    const soft = text => issues.push({ text, soft: true }), los = (was, n, wo) => soft(`${was} ${list(n)} ${n.length > 1 ? 'stehen' : 'steht'} ${wo}, dort fehlt ein Fundament`);
+    if (art === 'platte') {
+      const w = ext.filter(q => nackt(wallRect(q), slabRects)).map(q => q.id), p = ground.filter(q => nackt(q.rect, slabRects)).map(q => q.name);
+      if (w.length) los('Wand', w, 'neben der Bodenplatte'); if (p.length) los('Pfosten', p, 'neben der Bodenplatte');
+    } else {
+      if (art === 'streifen' && ext.some(q => nackt(wallRect(q), F.streifen))) soft(`Das Streifenfundament ist mit ${g.breite} mm schmaler als die Außenwand`);
+      const dick = [...(art === 'punkt' ? walls.map(q => q.depth) : []), ...ground.map(q => Math.max(q.rect[2] - q.rect[0], q.rect[3] - q.rect[1]))];
+      if (dick.some(d => d > g.seite)) soft(`Die ${art === 'punkt' ? 'Punktfundamente' : 'Einzelfundamente'} sind mit ${g.seite} mm schmaler als das Holz darauf`);
+      if (art === 'punkt' && walls.length) soft('Zwischen den Punktfundamenten trägt erst ein Holzboden mit Randbalken. Er ist hier noch nicht enthalten');
+    }
+    return { ...F, issues };
   }
 
   /* ---------- Flächen der Gebäudehülle (m²) ----------
@@ -764,11 +801,11 @@
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
     const bau = bauOf(model), flaechen = hull(R, walls, rooms, slabRects, roofInfo);
-    if (bau.fundament !== 'platte' && slabRects.length) issues.push({ text: `${FUNDAMENTE[bau.fundament]} gewählt: Mengen und 3D-Ansicht rechnen vorerst weiter mit einer Bodenplatte`, soft: true });
+    const grund = fundament(model, bau.fundament, walls, slabRects, own.posts); issues.push(...grund.issues);
     const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
     q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
-    return { walls, rooms, pieces, cuts, buy, issues, q, bau, flaechen, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
+    return { walls, rooms, pieces, cuts, buy, issues, q, bau, flaechen, fundament: grund, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
 
   /* ---------- Zuschnitt vereinfachen ----------
@@ -858,7 +895,7 @@
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(),
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(), grund: {},
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -866,7 +903,7 @@
     };
   }
 
-  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was von den Schichten nicht übernommen wurde */
+  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was von Schichten und Fundament nicht übernommen wurde */
   function sanitize(m, weg) {
     if (!m || !Array.isArray(m.segs) || !Array.isArray(m.ops)) throw new Error('Das ist keine Ständerwerk-Datei');
     const num = v => { const n = Number(v); if (!Number.isFinite(n) || Math.abs(n) > 1e6) throw new Error('Die Datei enthält ungültige Maße'); return n; };
@@ -887,8 +924,8 @@
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
     const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg) };
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -8,7 +8,7 @@ const copy = m => JSON.parse(JSON.stringify(m));
    Die Prüfsummen stammen aus dem Rechenkern vor dem Reiter „Gebäude“ (Commit 94f5ca0). Sie dürfen sich
    nicht ändern: Dateien von damals müssen dieselben Hölzer und dieselbe Bodenplatte ergeben. */
 function oldFiles() {
-  const out = {}, old = (rules, more) => { const m = { ...copy(E.example()), ...more }; delete m.bau; delete m.aufbau; Object.assign(m.rules, rules); return copy(m); };
+  const out = {}, old = (rules, more) => { const m = { ...copy(E.example()), ...more }; delete m.bau; delete m.aufbau; delete m.grund; Object.assign(m.rules, rules); return copy(m); };
   for (const p in E.PRESETS) for (const roofType of ['sattel', 'walm', 'pult', 'flach', 'none']) out[`${p} ${roofType}`] = old({ ...E.PRESETS[p], preset: p, roofType, pitch: roofType === 'pult' ? 10 : 35 });
   out['eigene Pfette und Pfosten'] = old({}, { beams: [{ id: 'b1', x1: 0, y1: 2000, x2: 10000, y2: 2000, w: 80, h: 200 }], posts: [{ id: 's1', x: 2000, y: 2000, w: 100, d: 100 }, { id: 's2', x: 8000, y: 5000, w: 120, d: 100 }] });
   out['geglättet, eigene Werte'] = old({ cut: 10, height: 2750, extDepth: 200, slab: 250 });
@@ -63,11 +63,11 @@ test('Gebäudeart setzt den Startwert, eine eigene Wahl bleibt', () => {
   assert.strictEqual(eff({}), 'platte'); assert.strictEqual(eff({ art: 'garten' }), 'punkt'); assert.strictEqual(eff({ art: 'stall' }), 'streifen');
   for (const art in E.ARTEN) for (const fundament in E.FUNDAMENTE) assert.strictEqual(eff({ art, fundament }), fundament);
 });
-test('Gebäudeart, Land und Fundament ändern bisher kein Holz, der Hinweis zur Bodenplatte stimmt', () => {
-  const base = print(E.example());
+test('Gebäudeart, Land und Fundament ändern kein Holz, keinen Grundriss und keine Hüllfläche', () => {
+  const base = print(E.example()), huelle = E.derive(E.example()).flaechen;
   for (const art of ['', ...Object.keys(E.ARTEN)]) for (const land of ['', 'DE', 'CZ']) for (const fundament of ['', ...Object.keys(E.FUNDAMENTE)]) {
     const m = { ...E.example(), bau: { art, land, fundament } }, d = E.derive(m); assert.strictEqual(print(m), base);
-    assert.strictEqual(d.issues.some(i => /rechnen vorerst weiter mit einer Bodenplatte/.test(i.text)), d.bau.fundament !== 'platte');
+    assert.deepStrictEqual(d.flaechen, huelle); assert.strictEqual(d.fundament.art, d.bau.fundament); assert.strictEqual(d.fundament.platte.length > 0, d.bau.fundament !== 'punkt');
   }
 });
 test('Speichern und Öffnen erhält jede Kombination', () => {
@@ -314,6 +314,72 @@ test('Eingabe der Schichten: Bereich, Komma und Punkt, Baustoff wird festgehalte
   ok('wand.folie', 'sd', '0.500', { stoff: 'dampfbremse', sd: 0.5 }); ok('wand.folie', 'sd', '2.000', { stoff: 'dampfbremse', sd: 2 }); ok('wand.folie', 'sd', '1.500,5', { stoff: 'dampfbremse', sd: 1500.5 }); ok('wand.gefach', 'lam', '0,035', { stoff: 'glaswolle', lam: 0.035 }); ok('wand.innen', 'd', '18', { stoff: 'gipskarton', d: 18 }); ok('dach.deckung', 'stoff', 'blech', { stoff: 'blech' }); ok('dach.deckung', 'stoff', 'ohne', { stoff: 'ohne' }); ok('wand.innen', 'd', '', { stoff: 'gipskarton' });
   for (const [k, v] of [['sd', '-1'], ['sd', '2001'], ['lam', '0'], ['lam', 'x'], ['d', '0.500'], ['d', '900']]) nein('wand.folie', k, v);
   const n = { ...m, aufbau: { ...leer, wand: { gefach: { stoff: 'hanf', lam: 0.04 } } } }; assert.deepStrictEqual(gib(n, 'wand.gefach', 'stoff', 'zellulose').a.wand, { gefach: { stoff: 'zellulose' } }); assert.deepStrictEqual(gib(n, 'wand.gefach', 'stoff', '').a.wand, {}); assert.deepStrictEqual(gib(n, 'wand.gefach', 'lam', '').a.wand, { gefach: { stoff: 'hanf' } }); assert.deepStrictEqual(m, alt);
+});
+/* ---------- Fundamente ---------- */
+const mitArt = (m, fundament, grund = {}) => ({ ...m, bau: { art: '', land: '', fundament }, grund }), gr = (m, zeilen) => { const D = E.derive(m); return { D, F: D.fundament, g: A.gruendung(m, D, zeilen), text: D.fundament.issues.map(i => i.text).join('\n') }; };
+const im = (r, x, y) => x > r[0] - 1e-6 && x < r[2] + 1e-6 && y > r[1] - 1e-6 && y < r[3] + 1e-6;
+test('Fundamentmengen eines Hauses 6 × 4 m, von Hand gerechnet', () => {   // Achsmaße, Außenkante 6,16 × 4,16; Platte 0,2; Startwerte: Streifen 0,4 breit, 0,8 tief, Kies 0,2
+  const m = haus(6000, 4000), p = gr(mitArt(m, 'platte')).g; near(p.beton, 6.16 * 4.16 * 0.2, 1e-9, 'Platte'); near(p.kies, 6.16 * 4.16 * 0.2, 1e-9, 'Kies'); near(p.aushub, 6.16 * 4.16 * 0.2, 1e-9, 'Aushub'); assert.strictEqual(p.gruendung, 0);
+  const s = gr(mitArt(m, 'streifen')).g; near(s.gruendung, 2 * 0.4 * (6 + 4) * 0.8, 1e-9, 'Streifen'); near(s.beton, 6.16 * 4.16 * 0.2 + 6.4, 1e-9, 'Beton'); near(s.kies, 5.6 * 3.6 * 0.2, 1e-9, 'Kies zwischen den Streifen'); near(s.aushub, 6.4 + 5.6 * 3.6 * 0.2, 1e-9, 'Aushub');
+  near(gr(mitArt(m, 'streifen', { kies: 1000, tiefe: 500 })).g.aushub, 6.4 * 0.625 + 5.6 * 3.6 + (6.16 * 4.16 - 5.6 * 3.6) * 0.5, 1e-9, 'Kies tiefer als die Streifen');
+  // Punkte im Abstand bis 1,5 m: lange Seite 5, kurze 4, die vier Ecken zählen einmal
+  const q = gr(mitArt(m, 'punkt')); assert.strictEqual(q.F.fuesse.length, 14); near(q.g.beton, 14 * 0.16 * 1, 1e-9, 'Punkte'); near(q.g.aushub, 14 * 0.16 * 0.8, 1e-9, 'Aushub Punkte'); assert.deepStrictEqual([q.g.platte, q.g.kies], [0, 0]);
+  assert.strictEqual(gr(mitArt(m, 'punkt', { abstand: 2000 })).F.fuesse.length, 10); near(gr(mitArt(m, 'punkt', { seite: 1500 })).g.aushub, ((7.5 * 5.5) - (4.5 * 2.5)) * 0.8, 1e-9, 'überlappende Punkte zählen einmal');
+});
+test('Fundamente: L-Form, Pfosten am Streifen, freie Wand und Kreuzung zählen nichts doppelt', () => {
+  const l = { ...haus(6000, 4000), segs: E.addSegs(E.roomSegs(0, 0, 6000, 4000), E.roomSegs(0, 4000, 3000, 7000)) }, st = (m, g) => gr(mitArt(m, 'streifen', g)); near(st(l).g.gruendung, 0.4 * 26 * 0.8, 1e-9, 'L-Form: Breite mal Umfang der Achse');
+  const post = (x, y) => ({ ...l, posts: [{ id: 's1', x, y, w: 100, d: 100 }] }); near(st(post(4500, 2000)).g.gruendung, 0.4 * 26 * 0.8 + 0.128, 1e-9, 'Pfosten im Raum'); near(st(post(300, 2000)).g.gruendung, 0.4 * 26 * 0.8 + 0.3 * 0.4 * 0.8, 1e-9, 'Pfostenfuß überlappt den Streifen');
+  near(st(post(5000, 6000)).g.gruendung, 0.4 * 26 * 0.8 + 0.128 + 0.1 * 0.1 * 0.2, 1e-9, 'Pfosten im Freien mit Sockel bis zum Boden des Hauses');
+  const f = haus(6000, 4000); f.segs = E.addSegs(f.segs, [{ x1: 6000, y1: 2000, x2: 8000, y2: 2000 }]); near(st(f).g.gruendung, 6.4 + 2 * 0.4 * 0.8 + 1.92 * 0.16 * 0.2, 1e-9, 'freie Wand mit Sockel bis zur Schwelle');
+  const k = { ...haus(6000, 4000), segs: E.addSegs([{ x1: 0, y1: 0, x2: 4000, y2: 0 }], [{ x1: 2000, y1: -2000, x2: 2000, y2: 2000 }]) }, x = gr(mitArt(k, 'streifen')); near(x.g.aushub, (2 * 4.4 * 0.4 - 0.16) * 0.8, 1e-9, 'Kreuzung');
+  assert.strictEqual(gr(mitArt(k, 'punkt', { abstand: 2000 })).F.fuesse.length, 5);
+  // eine Innenwand bei 3500 teilt die lange Seite dort, ein Pfosten auf einer Wand bekommt keinen eigenen Fuß
+  const t = haus(6000, 4000); t.segs = E.addSegs(t.segs, [{ x1: 3500, y1: 0, x2: 3500, y2: 4000 }]); const reihe = q => q.F.fuesse.filter(e => e.y === 0).map(e => Math.round(e.x)); assert.deepStrictEqual(reihe(gr(mitArt(t, 'punkt'))), [0, 1167, 2333, 3500, 4750, 6000]);
+  const auf = { ...haus(6000, 4000, { roofType: 'sattel', pitch: 35 }), posts: [{ id: 's1', x: 0, y: 2000, w: 100, d: 100 }] }, oben = gr(mitArt(auf, 'streifen')); assert(oben.D.posts[0].on && oben.D.posts[0].box); assert.strictEqual(oben.F.fuesse.length, 0, 'Pfosten auf der Wand');
+  near(A.inhalt([[[0, 0, 1000, 1000], 0, 1000], [[500, 0, 1500, 1000], 500, 2000]], [[[0, 0, 500, 500], 0, 100]]), 1 + 1.5 - 0.25 - 0.025, 1e-12, 'Kisten verschiedener Höhe');
+});
+test('Jede Außenwand und jeder Pfosten am Boden hat ein Fundament, sonst steht ein Hinweis (Zufallshäuser)', () => {
+  let seed = 7; const rnd = (a, b, s = 100) => { seed = (seed * 16807) % 2147483647; return a + Math.floor(seed / 2147483647 * ((b - a) / s + 1)) * s; }; let hinweise = 0, pfosten = 0;
+  for (let i = 0; i < 150; i++) {
+    const w = rnd(3000, 9000), h = rnd(3000, 8000), m = haus(w, h, { extDepth: [120, 160, 240][i % 3] }); m.segs = E.addSegs(m.segs, E.roomSegs(rnd(0, w), rnd(0, h), w + rnd(1000, 3000), h + rnd(1000, 3000))); if (i % 2) m.segs = E.addSegs(m.segs, [{ x1: -2000, y1: h, x2: 0, y2: h }]);
+    m.posts = [1, 2, 3].map(n => ({ id: 's' + n, x: rnd(-1500, w + 2000), y: rnd(-1500, h + 2000), w: 100, d: 140 }));
+    for (const art of ['platte', 'streifen', 'punkt']) {
+      const { D, F, g, text } = gr(mitArt(m, art, art === 'punkt' ? { abstand: rnd(800, 3000) } : { breite: [200, 400][i % 2] })), unter = [...F.platte, ...F.streifen, ...F.fuesse.map(f => f.rect)], fest = (r, auf = unter) => { for (let a = 0; a <= 8; a++) for (let b = 0; b <= 4; b++) if (!auf.some(u => im(u, r[0] + (r[2] - r[0]) * a / 8, r[1] + (r[3] - r[1]) * b / 4))) return false; return true; };
+      for (const q of D.walls.filter(e => e.cls === 'ext')) {
+        if (art === 'punkt') { const s = F.fuesse.filter(f => Math.abs((q.o === 'h' ? f.y : f.x) - q.c) < 1).map(f => q.o === 'h' ? f.x : f.y).filter(v => v > q.n0 - 1 && v < q.n1 + 1).sort((a, b) => a - b); assert(Math.abs(s[0] - q.n0) < 1 && Math.abs(s[s.length - 1] - q.n1) < 1); s.slice(1).forEach((v, j) => assert(v - s[j] <= F.masse.abstand + 1)); }
+        else if (!fest(E.wallRect(q), art === 'streifen' ? F.streifen : unter)) {   // unter der Außenwand zählt der Streifen selbst, nicht die Platte darüber
+          hinweise++; assert(art === 'platte' ? new RegExp(`Wand.*\\b${q.id}\\b.*neben der Bodenplatte`).test(text) : /schmaler als die Außenwand/.test(text), `${i} ${art} ${q.id}`); }
+      }
+      for (const p of D.posts.filter(e => e.box && !e.on)) { pfosten++; if (!fest(p.rect)) { hinweise++; assert(art === 'platte' && new RegExp(`Pfosten.*\\b${p.name}\\b.*neben der Bodenplatte`).test(text), `${i} ${art} ${p.name}`); } }
+      const o = new Set(F.fuesse.map(f => f.x + ',' + f.y)); assert.strictEqual(o.size, F.fuesse.length); for (const k of ['beton', 'aushub', 'kies', 'platte', 'gruendung']) assert(g[k] >= -1e-9 && Number.isFinite(g[k]), k);
+    }
+  }
+  assert(hinweise > 50 && pfosten > 300, `${hinweise} ${pfosten}`);
+  const l = { ...haus(6000, 4000), segs: E.addSegs(E.roomSegs(0, 0, 6000, 4000), E.roomSegs(0, 4000, 3000, 7000)), posts: [{ id: 's1', x: 5000, y: 6000, w: 100, d: 100 }] }; assert(/Pfosten S1 steht neben der Bodenplatte/.test(gr(mitArt(l, 'platte')).text), 'Kerbe der L-Form'); assert.strictEqual(gr(mitArt(haus(6000, 4000), 'platte')).text, '');
+  assert(/schmaler als das Holz/.test(gr(mitArt({ ...l, posts: [{ ...l.posts[0], w: 300 }] }, 'streifen', { seite: 200 })).text)); assert(/Holzboden.*noch nicht enthalten/.test(gr(mitArt(l, 'punkt')).text));
+});
+test('Fundamenttiefe: eigene Eingabe vor Landeswert vor Annahme, Frostvergleich je Fall', () => {
+  const m = mitArt(haus(5000, 4000), 'streifen'), t = (land, own) => { const g = gr({ ...m, grund: own ? { tiefe: own } : {} }, land ? L.WERTE[land].frost : null).g; return [g.masse.tiefe, g.von]; };
+  assert.deepStrictEqual([t(''), t('DE'), t('PL'), t('CZ'), t('FR'), t('PL', 900)], [[800, 'annahme'], [800, 'annahme'], [1400, 'land'], [800, 'land'], [900, 'land'], [900, 'eigen']]);
+  for (const k in L.WERTE) if (L.WERTE[k].frost === NH) assert.strictEqual(t(k)[1], 'annahme', k); else for (const e of L.WERTE[k].frost) assert(t(k)[0] >= e.bis, k);
+  const v = own => gr({ ...m, grund: { tiefe: own } }, L.WERTE.PL.frost).g.frost.map(e => e.ok); assert.deepStrictEqual([v(1399), v(1400)], [[false], [true]]); assert.deepStrictEqual(gr(mitArt(haus(5000, 4000), 'platte'), L.WERTE.PL.frost).g.frost, []);
+});
+test('Fundamentmaße: Speichern, Öffnen, „Neu“, kaputte Dateien', () => {
+  const grund = { breite: 500, seite: 350.5, abstand: 1800, tiefe: 1000, kies: 0 }, m = { ...E.example(), grund }, w = [], lies = g => { w.length = 0; return E.sanitize({ ...copy(E.example()), grund: g }, w).grund; }; assert.deepStrictEqual(lies(copy(grund)), grund); assert.deepStrictEqual(w, []);
+  assert.deepStrictEqual(E.blank(m.rules).grund, {}); assert.deepStrictEqual(E.moveLine(m, 'v', 6000, 0, 7000, 6200).grund, grund); assert.deepStrictEqual(E.optimize(m, 1).model.grund, grund);
+  for (const bad of [null, 5, 'x', [1]]) { assert.deepStrictEqual(lies(bad), {}); assert.strictEqual(w.length, 1); } assert.deepStrictEqual(lies({ breite: '500', tiefe: -1, kies: 200, constructor: 1 }), { kies: 200 }); assert.deepStrictEqual(w, ['Fundament, breite = 500', 'Fundament, tiefe = -1', 'Fundament, constructor = 1']); assert.deepStrictEqual(lies(undefined), {}); assert.deepStrictEqual(w, []);
+});
+test('Anzeige des Fundaments, Betonmengen in Material und CSV, Statik-Hinweis auch für Fundamente', () => {
+  const src = fs.readFileSync(__dirname + '/app.js', 'utf8').replace(/\r\n/g, '\n'), line = k => src.match(new RegExp(`^  const ${k} = .*$`, 'm'))[0], fn = k => src.match(new RegExp(`^  function ${k}\\([\\s\\S]*?^  \\}$`, 'm'))[0], plain = h => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const lauf = m => new Function('E', 'Laender', 'Aufbau', 'model', 'D', `const INK = '#000';\n${['esc', 'num', 'mm', 'table', 'frost'].map(line).join('\n')}\n${['txt', 'dim', 'grundHTML', 'grundPlan', 'betonZeilen'].map(k => src.includes('  function ' + k + '(') ? fn(k) : line(k)).join('\n')}\nreturn { html: grundHTML(), beton: betonZeilen() };`)(E, L, A, m, E.derive(m));
+  for (const art in E.FUNDAMENTE) for (const land of ['', ...Object.keys(E.LAENDER)]) for (const posts of [[], [{ id: 's1', x: 2500, y: 2000, w: 100, d: 100 }]]) {
+    const m = { ...haus(5000, 4000), posts, bau: { art: '', land, fundament: art }, grund: {} }, { html, beton } = lauf(m), p = plain(html), g = gr(m, land ? L.WERTE[land].frost : null).g; assert(!/undefined|NaN|\[object|\bnull\b/.test(html), art + land); assert(/Keine Bemessung/.test(p) && /<svg/.test(html));
+    near(beton.reduce((a, z) => a + z[3], 0), g.beton, 1e-9, 'Beton in Material und CSV'); assert.strictEqual(beton.some(z => z[0] === 'Bodenplatte'), art !== 'punkt'); assert(p.includes(`Beton zusammen ${g.beton.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m³`), p);
+    assert.strictEqual(/nur eine Annahme ohne Quelle/.test(p), art !== 'platte' && g.von === 'annahme'); assert.strictEqual(/Frostschürze/.test(p), art === 'platte'); if (g.von === 'land' && art !== 'platte') assert(/tief genug/.test(p) && !/nicht tief genug/.test(p), land);
+  }
+  const pl = plain(lauf({ ...haus(5000, 4000), bau: { art: '', land: 'PL', fundament: 'streifen' }, grund: { tiefe: 700 } }).html); assert(/nicht tief genug/.test(pl)); assert(/nur für einen Teil der Lagen/.test(plain(lauf({ ...haus(5000, 4000), bau: { art: '', land: 'PL', fundament: 'streifen' }, grund: { tiefe: 1000 } }).html))); assert(/deine Tiefe ist deshalb nicht verglichen/.test(plain(lauf({ ...haus(5000, 4000), bau: { art: '', land: 'DE', fundament: 'streifen' }, grund: { tiefe: 700 } }).html)));
+  assert(/noch keine Wände/.test(lauf(E.blank(E.PRESETS.de)).html)); assert(/betonZeilen\(\)/.test(fn('materialHTML')) && /betonZeilen\(\)/.test(fn('csv')));
+  const lies = f => fs.readFileSync(__dirname + '/' + f, 'utf8').replace(/\s+/g, ' '), seite = lies('index.html'); assert(/Keine Statik!.{0,60}nichts statisch berechnet, auch kein Fundament/.test(seite), 'Leiste'); assert(/keinerlei statische Berechnungen.{0,140}alle Fundamente/.test(seite), 'Startfenster'); assert(/Keine statische Berechnung!.{0,90}Fundament/.test(line('NOTE')), 'Druck'); assert(/auch nicht für Fundamente/.test(fn('csv')), 'CSV'); assert(/KEINE STATIK!.{0,200}alle Fundamente/.test(lies('README.md')), 'README');
 });
 test('laender.js und aufbau.js sind in Seite und Weitergabe-Datei enthalten', () => {
   const page = fs.readFileSync(__dirname + '/index.html', 'utf8'), at = f => page.indexOf(`<script src="${f}"></script>`);

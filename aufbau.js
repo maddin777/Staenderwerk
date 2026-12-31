@@ -168,5 +168,28 @@
     return zeilen.map(e => { const soll = e[erg.teil], ist = e.art === 'rc' ? erg.rc : erg.U; return { zeile: e, soll, ist, ok: soll === null ? null : e.art === 'rc' ? ist >= soll : ist <= soll }; });
   }
 
-  root.Aufbau = { GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, felder, start, schichten, uWert, feuchte, rechne, vergleich };
+  /* ---------- Fundament: Tiefe und Mengen ----------
+     Höhen: 0 ist die Unterkante der Schwelle, das Gelände liegt um die Plattendicke darunter. Die Tiefe zählt ab Gelände bis Unterkante Beton.
+     Streifen- und Einzelfundamente liegen unter der Bodenplatte, Punktfundamente reichen ohne Platte bis zur Schwelle. */
+  const TIEFE0 = 800;   // Annahme ohne Quelle, gilt nur ohne Eingabe und ohne Landeswert
+  function tiefe(model, zeilen) {
+    const own = model.grund && model.grund.tiefe, z = Array.isArray(zeilen) ? zeilen : [];
+    if (own) return { mm: own, von: 'eigen' }; return z.length ? { mm: Math.max(...z.map(e => e.bis)), von: 'land' } : { mm: TIEFE0, von: 'annahme' };
+  }
+  /* Rauminhalt der Vereinigung von Kisten [Rechteck, unten, oben] ohne die Kisten in minus, in m³. Überlappungen zählen dadurch nur einmal. */
+  function inhalt(plus, minus = []) {
+    const zs = [...new Set([...plus, ...minus].flatMap(k => [k[1], k[2]]))].sort((a, b) => a - b), in_ = (l, z) => l.filter(k => k[1] < z && k[2] > z).map(k => k[0]); let v = 0;
+    for (let i = 0; i < zs.length - 1; i++) { const z = (zs[i] + zs[i + 1]) / 2, p = in_(plus, z); if (p.length) v += root.Engine.area(p, in_(minus, z)) * (zs[i + 1] - zs[i]); }
+    return v / 1e9;
+  }
+  function gruendung(model, D, zeilen) {   // zeilen: Frosttiefen des Landes aus laender.js
+    const F = D.fundament, g = F.masse, G = -model.rules.slab, t = tiefe(model, zeilen), tief = G - t.mm, platte = F.platte.map(r => [r, G, 0]);
+    const unten = [...F.streifen, ...F.fuesse.map(f => f.rect)].map(r => [r, tief, G]), oben = [...F.steg, ...(F.art === 'punkt' ? F.fuesse.map(f => f.rect) : [])].map(r => [r, G, 0]);
+    const beton = [...platte, ...unten, ...oben], kies = g.kies ? F.platte.map(r => [r, G - g.kies, G]) : [];
+    const m = { beton: inhalt(beton), platte: inhalt(platte), kies: inhalt(kies, beton), aushub: inhalt([...unten, ...kies]) }; m.gruendung = m.beton - m.platte;
+    const frost = F.art === 'platte' || !Array.isArray(zeilen) ? [] : zeilen.map(e => ({ zeile: e, ok: t.mm >= e.bis }));
+    return { art: F.art, masse: { ...g, tiefe: t.mm }, von: t.von, ...m, frost, leer: !(F.platte.length || F.streifen.length || F.fuesse.length) };
+  }
+
+  root.Aufbau = { GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

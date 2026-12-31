@@ -320,8 +320,37 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${schichtHTML('wand')}${schichtHTML('dach')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${schichtHTML('wand')}${schichtHTML('dach')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
+  /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
+  const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
+  function grundHTML() {
+    const F = D.fundament, g = Aufbau.gruendung(model, D, frost()), R = model.rules, land = model.bau.land ? E.LAENDER[model.bau.land] : '', titel = `<h3>Fundament: ${E.FUNDAMENTE[F.art]}</h3>`;
+    if (g.leer) return titel + '<p>Es gibt noch keine Wände, unter denen ein Fundament liegen könnte.</p>';
+    const feld = (k, label) => `<label class="f"><span>${label} <small>mm</small></span><input data-g="${k}" id="g-${k}" inputmode="decimal" placeholder="${mm(g.masse[k])}" value="${model.grund[k] === undefined ? '' : String(model.grund[k]).replace('.', ',')}"></label>`;
+    const tief = feld('tiefe', 'Tiefe unter Gelände'), kies = feld('kies', 'Kies unter der Bodenplatte'), einzeln = F.fuesse.length > 0, felder = F.art === 'platte' ? kies : F.art === 'streifen' ? feld('breite', 'Streifenbreite') + tief + (einzeln ? feld('seite', 'Einzelfundament, Seitenlänge') : '') + kies : feld('seite', 'Seitenlänge') + feld('abstand', 'Größter Abstand') + tief;
+    const m3 = v => num(v, 2) + '\u00a0m³', namen = { streifen: 'Streifen' + (einzeln ? ' und Einzelfundamente' : ''), punkt: `${F.fuesse.length} Punktfundamente` };
+    const rows = [...(g.platte ? [['Bodenplatte, ' + mm(R.slab) + ' mm', m3(g.platte)]] : []), ...(g.gruendung > 1e-9 ? [[namen[F.art], m3(g.gruendung)]] : []), ['<b>Beton zusammen</b>', `<b>${m3(g.beton)}</b>`], ...(g.kies ? [['Kies', m3(g.kies)]] : []), ['Aushub unter Gelände', m3(g.aushub)]];
+    const sag = (t, warn = true) => `<div class="issue${warn ? '' : ' soft'}">${esc(t)}.</div>`, tiefe = F.art === 'platte' ? sag('Eine Bodenplatte allein schützt nicht vor Frost. Frostschürze oder frostsicherer Unterbau sind hier nicht geprüft und nicht enthalten')
+      : g.von === 'annahme' ? sag(`${land ? `Für ${land} ist keine Frosttiefe hinterlegt. ` : ''}Die Tiefe von ${mm(g.masse.tiefe)} mm ist nur eine Annahme ohne Quelle. Frag Bauamt oder Fachperson nach der Frosttiefe an deinem Ort`)
+      : g.von === 'land' ? sag(`Die Tiefe von ${mm(g.masse.tiefe)} mm folgt dem größten hinterlegten Wert für ${land}. An deinem Ort kann ein anderer gelten`, false) : g.frost.length ? '' : sag(`${land ? `Für ${land}` : 'Ohne Land'} ist keine Frosttiefe hinterlegt, deine Tiefe ist deshalb nicht verglichen`);
+    const vgl = g.frost.length ? table([`Frosttiefe ${land}, falls das zutrifft`, '>Angabe', '>Dein Fundament', 'Ergebnis'], g.frost.map(v => [esc(v.zeile.fuer || 'allgemein') + (v.zeile.hinweis ? `<small>${esc(v.zeile.hinweis)}</small>` : ''), (v.zeile.von === v.zeile.bis ? '' : mm(v.zeile.von) + ' bis ') + mm(v.zeile.bis) + ' mm', mm(g.masse.tiefe) + ' mm', v.ok ? 'tief genug' : g.masse.tiefe >= v.zeile.von ? 'nur für einen Teil der Lagen tief genug' : 'nicht tief genug'])) : '';
+    return titel + `<p class="note"><b>Keine Bemessung.</b> Breite, Tiefe, Abstand und Kies sind Annahmen und keine statische Berechnung. Bewehrung, Tragfähigkeit des Bodens, Verankerung und Entwässerung fehlen. Grau steht der Startwert. ${F.art === 'punkt' ? `Die Fundamente ragen ${mm(R.slab)} mm über das Gelände, einstellbar in der Seitenleiste als Bodenplatte.` : 'Die Dicke der Bodenplatte stellst du in der Seitenleiste ein.'}</p><div class="form">${felder}</div>`
+      + tiefe + D.fundament.issues.map(i => sag(i.text)).join('') + grundPlan(F) + table(['Menge', '>Rauminhalt'], rows)
+      + '<p class="note">Aushub ist das feste Volumen genau unter den Bauteilen, ohne Arbeitsraum, Böschung, Oberboden und Auflockerung. Überschneidungen an Ecken und Kreuzungen zählen einmal.</p>' + vgl;
+  }
+  function grundPlan(F) {   // Draufsicht; Nullpunkt der Tabelle ist die linke obere Außenecke des Ständerwerks
+    const rects = [...F.platte, ...F.streifen, ...F.fuesse.map(f => f.rect)], wände = D.walls.map(E.wallRect), all = [...rects, ...wände], x0 = Math.min(...all.map(r => r[0])), y0 = Math.min(...all.map(r => r[1])), x1 = Math.max(...all.map(r => r[2])), y1 = Math.max(...all.map(r => r[3]));
+    const nx = Math.min(...wände.map(r => r[0])), ny = Math.min(...wände.map(r => r[1])), nX = Math.max(...wände.map(r => r[2])), nY = Math.max(...wände.map(r => r[3])), W = 900, k = Math.min((W - 90) / (x1 - x0), 560 / (y1 - y0)), X = v => 70 + (v - x0) * k, Y = v => 40 + (v - y0) * k, H = Y(y1) + 14;
+    const kiste = (r, c) => `<rect x="${X(r[0])}" y="${Y(r[1])}" width="${(r[2] - r[0]) * k}" height="${(r[3] - r[1]) * k}" ${c}/>`;
+    const svg = `<svg class="elev" viewBox="0 0 ${W} ${H}" role="img" aria-label="Fundamentplan von oben">${F.platte.map(r => kiste(r, 'fill="#e6e4de"')).join('')}${F.streifen.map(r => kiste(r, 'fill="#aaa79f"')).join('')}${F.fuesse.map(f => kiste(f.rect, `fill="#aaa79f" stroke="${INK}"`)).join('')}${wände.map(r => kiste(r, `fill="none" stroke="${INK}" stroke-dasharray="4 3"`)).join('')}${F.fuesse.map(f => `<text x="${X(f.x)}" y="${Y(f.y) + 4}" font-size="11" text-anchor="middle" fill="${INK}">${f.name}</text>`).join('')}${dim(X(nx), 18, X(nX), 18, mm(nX - nx))}${dim(30, Y(ny), 30, Y(nY), mm(nY - ny))}</svg>`;
+    return `<h4>Fundamentplan</h4><p class="note">Von oben, Maße in mm. Dunkel: Fundament, hell: Bodenplatte, gestrichelt: Wände.</p>${svg}` + (F.fuesse.length ? `<details><summary>Lage der ${F.fuesse.length === 1 ? 'Mitte des Fundaments' : F.fuesse.length + ' Fundamente'}, gemessen ab der linken oberen Außenecke der Wände</summary>${table(['Nr.', '>nach rechts', '>nach unten', 'trägt'], F.fuesse.map(f => [f.name, mm(f.x - nx), mm(f.y - ny), f.wer.join(', ')]))}</details>` : '');
+  }
+  $('v-bau').addEventListener('change', e => {   // Fundamentmaße: leer heißt Startwert
+    const k = e.target.dataset.g; if (!k) return; const grund = { ...model.grund }, l = E.GRUND[k], id = e.target.id, v = parse(e.target.value);
+    if (e.target.value.trim() === '') delete grund[k]; else if (!Number.isFinite(v) || v < l[0] || v > l[1]) { flash(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])}`); drawBau(); return $(id).focus(); } else grund[k] = v;
+    set({ ...model, grund }); const f = $(id); if (f) f.focus();
+  });
   /* Schichten eines Bauteils: Auswahl je Platz, Ergebnis, Hinweise und Vergleich mit den Werten des Landes */
   function schichtHTML(teil) {
     const A = Aufbau, r = A.rechne(model, D, teil), titel = `<h3>${A.TEIL[teil]}: Schichten von innen nach außen</h3>`;
@@ -368,7 +397,7 @@
     const src = e => `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.quelle)}</a><small>${esc(e.stand)}</small>`, what = e => esc(e.fuer) + (e.hinweis ? `<small>${esc(e.hinweis)}</small>` : '');
     const u = v => v === null ? 'keine Anforderung' : num(v, 2), m = v => num(v / 1000, v % 100 ? 2 : 1) + ' m', list = a => a.map(mm).join(', ');
     const more = (name, v, text) => v === L.NICHT ? [[name, none, '']] : v.map(e => [name, text(e) + `<small>${what(e)}</small>`, src(e)]);
-    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. Den Vergleich mit deinem Aufbau findest du oben bei Außenwand und Dach. Frosttiefe, Holz- und Plattenmaße gehen noch nicht in die Berechnung ein. Quellen gelesen am ${L.GELESEN}.</p>
+    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. Den Vergleich mit deinem Aufbau findest du oben bei Fundament, Außenwand und Dach. Holz- und Plattenmaße gehen noch nicht in die Berechnung ein. Quellen gelesen am ${L.GELESEN}.</p>
     <h3>Wärmeschutz</h3>${w.u === L.NICHT ? `<p>${none}</p>` : table(['Gilt für', '>Außenwand', '>Dach', '>Boden auf Erdreich', '>Boden über Außenluft', 'Bedeutung', 'Quelle und Stand'], w.u.map(e => [what(e), u(e.wand), u(e.dach), u(e.boden), u(e.luft), `${L.ARTEN[e.art].name}<small>${L.ARTEN[e.art].einheit}</small>`, src(e)])) + (w.offen ? `<p>${none} für: ${esc(w.offen)}.</p>` : '')}
     <h3>Frosttiefe, Holz und Platten</h3>${table(['Thema', 'Angabe', 'Quelle und Stand'], [
       ...more('Frostfreie Gründung', w.frost, e => e.von === e.bis ? m(e.von) : `${m(e.von)} bis ${m(e.bis)}`),
@@ -380,6 +409,11 @@
   /* ---------- Material ---------- */
   const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten, Dach und Fundament sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
   const sec = s => s.replace(/\./g, ',');
+  function betonZeilen() {   // [Bezeichnung, Maß, Fläche oder null, m³]
+    const g = Aufbau.gruendung(model, D, frost()), R = model.rules, n = D.fundament.fuesse.length, z = [];
+    if (g.art !== 'punkt') z.push(['Bodenplatte', mm(R.slab) + ' mm', D.q.slabArea, D.q.slabVol]);
+    if (g.gruendung > 1e-9) z.push([g.art === 'punkt' ? `${n} Punktfundamente` : 'Streifenfundament' + (n ? ` und ${n} Einzelfundamente` : ''), mm(g.masse.tiefe) + ' mm tief', null, g.gruendung]); return z;
+  }
   function materialHTML() {
     const b = D.buy, q = D.q, R = model.rules;
     return `<h2>Material für ${esc(model.name)}</h2>
@@ -387,9 +421,9 @@
     ${NOTE}
     ${D.issues.map(i => `<div class="issue${i.soft ? ' soft' : ''}">${esc(i.text)}</div>`).join('')}
     <h3>Einkauf Holz</h3>${table(['Querschnitt mm', '>Lagerlänge mm', '>Stangen', '>Summe m', '>m³'], b.list.map(l => [sec(l.sec), mm(l.stock), l.n, num(l.n * l.stock / 1000, 1), num(l.vol, 3)]))}
-    <h3>Platten, Dämmung, Bodenplatte</h3>${table(['Material', '>Fläche / Menge', '>Bedarf'], [
+    <h3>Platten, Dämmung, Fundament</h3>${table(['Material', '>Fläche / Menge', '>Bedarf'], [
       ['Beplankung außen, nur Außenwände', num(q.extNet, 1) + ' m²', `${q.panels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`], ['Beplankung innen, Innenwände beidseitig', num(q.lining, 1) + ' m²', `${q.liningPanels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`],
-      ['Gefachdämmung Außenwände, ' + mm(R.extDepth) + ' mm', num(q.insul, 1) + ' m²', num(q.insul * R.extDepth / 1000, 2) + ' m³'], ['Bodenplatte, ' + mm(R.slab) + ' mm', num(q.slabArea, 1) + ' m²', num(q.slabVol, 2) + ' m³ Beton']])}
+      ['Gefachdämmung Außenwände, ' + mm(R.extDepth) + ' mm', num(q.insul, 1) + ' m²', num(q.insul * R.extDepth / 1000, 2) + ' m³'], ...betonZeilen().map(z => [`${z[0]}, ${z[1]}`, z[2] === null ? '' : num(z[2], 1) + ' m²', num(z[3], 2) + ' m³ Beton'])])}
     <p class="note">Platten nach Fläche mit ${mm(R.sheetWaste)} % Zuschlag, ohne Plattenaufteilung. Längen von Sparren und Schiftern gelten über alles, einschließlich Schrägschnitt. Dach und Decke sind bei Platten und Dämmung nicht enthalten.</p>
     <h3>Zuschnittliste</h3>${table(['Pos.', 'Bauteil', '>Querschnitt', '>Länge mm', '>Stück', 'Wände'], D.cuts.map(c => [c.pos, c.role, sec(c.sec), mm(c.len), c.n, c.walls.join(', ')]))}
     <h3>Sägeplan</h3><p class="note">Jede Zeile ist eine Stange. Die Nummern sind Positionen aus der Zuschnittliste, schraffiert ist der Rest. Sägeschnitt ${mm(R.kerf)} mm.</p>
@@ -403,8 +437,8 @@
     const c = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : '"' + String(v).replace(/"/g, '""') + '"', R = model.rules, q = D.q;
     const rows = kind === 'cut' ? [['Pos', 'Bauteil', 'Querschnitt mm', 'Länge mm', 'Stück', 'Wände'], ...D.cuts.map(g => [g.pos, g.role, sec(g.sec), g.len, g.n, g.walls.join(' ')])]
       : [['Artikel', 'Abmessung mm', 'Menge', 'Einheit'], ...D.buy.list.map(l => ['Bauholz ' + sec(l.sec), sec(l.sec) + '×' + mm(l.stock).replace(/\./g, ''), l.n, 'Stück']),
-        ['Platte außen', `${R.panelW}×${R.panelH}`, q.panels, 'Stück'], ['Platte innen', `${R.panelW}×${R.panelH}`, q.liningPanels, 'Stück'], ['Gefachdämmung', String(R.extDepth), Math.round(q.insul * 10) / 10, 'm²'], ['Beton Bodenplatte', String(R.slab), Math.round(q.slabVol * 100) / 100, 'm³']];
-    rows.push(['Hinweis: Keine statische Berechnung. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.']);
+        ['Platte außen', `${R.panelW}×${R.panelH}`, q.panels, 'Stück'], ['Platte innen', `${R.panelW}×${R.panelH}`, q.liningPanels, 'Stück'], ['Gefachdämmung', String(R.extDepth), Math.round(q.insul * 10) / 10, 'm²'], ...betonZeilen().map(z => ['Beton ' + z[0], z[1].replace(/ mm/, '').replace(/\./g, ''), Math.round(z[3] * 100) / 100, 'm³'])];
+    rows.push(['Hinweis: Keine statische Berechnung, auch nicht für Fundamente. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.']);
     download(fname(kind === 'cut' ? ' Zuschnitt.csv' : ' Einkauf.csv'), '\ufeff' + rows.map(r => r.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
   }
   function buildPrint() {
@@ -544,7 +578,7 @@
   $('new').onclick = () => { sel = picked = null; weg = []; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const w = [], m = E.sanitize(JSON.parse(await f.text()), w); weg = w; sel = picked = null; View3D.reframe(); set(m); if (w.length) flash('Einige Angaben zu Schichten wurden nicht übernommen, siehe Reiter „Gebäude“'); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const w = [], m = E.sanitize(JSON.parse(await f.text()), w); weg = w; sel = picked = null; View3D.reframe(); set(m); if (w.length) flash('Einige Angaben zu Schichten oder Fundament wurden nicht übernommen, siehe Reiter „Gebäude“'); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {

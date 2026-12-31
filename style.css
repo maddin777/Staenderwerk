@@ -102,6 +102,7 @@ td select { min-width: 190px; }
 td input.n { width: 66px; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; background: var(--paper); text-align: right; font-variant-numeric: tabular-nums; }
 td .k { display: block; white-space: nowrap; }
 td .k + .k { margin-top: 4px; }
+.sheet h4 { font-size: 15px; margin: 20px 0 2px; }
 details { margin: 12px 0; }
 summary { cursor: pointer; }
 .r { text-align: right; }

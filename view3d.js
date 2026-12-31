@@ -64,7 +64,8 @@
     scene.add(mesh);
     const slabH = opt.slab * M;
     scene.userData.ground.position.y = -slabH - 0.002;
-    for (const [i, r] of d.slabRects.entries()) {
+    const F = d.fundament, beton = [...F.platte, ...F.steg.filter(r => Engine.area([r], F.platte) > 1000), ...(F.art === 'punkt' ? F.fuesse.map(f => f.rect) : [])];   // sichtbar ist nur, was über dem Gelände liegt
+    for (const [i, r] of beton.entries()) {
       const m = new T.Mesh(box, new T.MeshStandardMaterial({ color: 0xbdbbb5, roughness: 1 }));
       m.scale.set((r[2] - r[0]) * M, slabH, (r[3] - r[1]) * M); m.position.set((r[0] + r[2]) / 2 * M, -slabH / 2 - i * 1e-5, (r[1] + r[3]) / 2 * M);
       m.receiveShadow = true; extra.add(m);
