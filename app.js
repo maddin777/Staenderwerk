@@ -13,18 +13,20 @@
   const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
 
   /* ---------- Zustand ---------- */
-  const store = () => { try { localStorage.setItem(KEY, JSON.stringify(model)); } catch (e) { /* ohne Autospeichern weiter */ } };
+  let gespeichert = true, altText = null;   // gespeichert: Autospeichern klappt; altText: unlesbarer Stand, von dem es noch keine Kopie gibt
+  const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); gespeichert = true; } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
   /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt */
-  const merk = w => { weg = w; try { if (w.length) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
+  const merk = w => { weg = w; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
   const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
   const wegText = w => `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
-  function set(m, hist = true) {
+  function set(m, hist = true, w) {   // w: neue Meldung zu verworfenen Angaben. Erst rechnen, dann übernehmen: Scheitert die Rechnung, bleibt alles beim Alten
+    const gross = E.zuGross(m); if (gross) { flash(gross); if (D) draw(); return false; } const d = E.derive(m);
     if (hist) { undo.push(JSON.stringify(model)); if (undo.length > 200) undo.shift(); redo = []; }
-    report = null; model = m; D = E.derive(model); store(); draw();
+    report = null; model = m; D = d; store(); if (w) merk(w); draw(); return true;
   }
   function travel(from, to) {
-    if (!from.length) return; to.push(JSON.stringify(model)); model = JSON.parse(from.pop());
-    sel = draft = picked = report = null; D = E.derive(model); store(); draw();
+    if (!from.length) return; const m = JSON.parse(from[from.length - 1]), d = E.derive(m); from.pop(); to.push(JSON.stringify(model)); model = m;
+    sel = draft = picked = report = null; D = d; store(); draw();
   }
   const newId = () => 'o' + (Math.max(0, ...model.ops.map(o => +o.id.slice(1) || 0)) + 1);
   const selOp = () => sel && sel.op ? model.ops.find(o => o.id === sel.op) : null;
@@ -325,7 +327,7 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(weg.slice(0, 20).join('; '))}${weg.length > 20 ? ` und ${weg.length - 20} weitere` : ''}.<div class="row"><button data-do="gelesen">Gelesen</button></div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(weg.slice(0, 20).join('; '))}${weg.length > 20 ? ` und ${weg.length - 20} weitere` : ''}.<div class="row"><button data-do="gelesen">Gelesen</button>${altText === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}</div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -428,7 +430,9 @@
       ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${fehlt}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
       + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
-  $('v-bau').addEventListener('click', e => { if (e.target.dataset.do === 'gelesen') { merk([]); store(); drawBau(); } });
+  $('v-bau').addEventListener('click', e => {
+    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); draw(); } if (e.target.dataset.do === 'sichern' && altText !== null) download('Ständerwerk alter Stand.json', altText, 'application/json');
+  });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
     offen.add(k); const g = platten().gruppen.find(g => g.stoff + g.d === k); if (g && !d.lastElementChild.innerHTML) d.lastElementChild.innerHTML = plattenTeil(g);
@@ -648,7 +652,7 @@
     panel(); toolHint();
     if (view === 'bau') drawBau(); if (view === 'plan') drawPlan(); if (view === 'drei') draw3(); if (view === 'wand') drawWalls(); if (view === 'mat') drawMat();
     const op = k => model.ops.filter(o => o.kind === k).length;
-    $('status').innerHTML = `<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
+    $('status').innerHTML = `${gespeichert && altText === null ? '' : '<span style="color:var(--red)"><b>Autospeichern geht nicht</b>, bitte Datei speichern</span>'}<span><b>${num(D.q.living, 1)} m²</b> Raumfläche</span><span><b>${D.walls.length}</b> Wände</span><span><b>${op('window')}</b> Fenster</span><span><b>${op("door")}</b> ${op("door") === 1 ? "Tür" : "Türen"}</span><span><b>${num(D.pieces.length)}</b> Hölzer</span><span><b>${num(D.buy.net / 1000, 1)} m</b> Holz</span><label>Raster <select id="snap">${[10, 50, 100, 250, 500].map(v => `<option ${v === snap ? 'selected' : ''}>${v}</option>`).join('')}</select> mm</label>`;
   }
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -657,10 +661,10 @@
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; merk([]); View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { altText = null; sel = picked = null; View3D.reframe(); set(E.blank(model.rules), true, []); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), m = g.m, w = [...g.w, ...g.fremd]; merk(w); sel = picked = null; View3D.reframe(); set(m); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const g = lies(await f.text()), w = [...g.w, ...g.fremd]; sel = picked = null; View3D.reframe(); set(g.m, true, w); if (w.length) flash(wegText(w)); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'Die Datei lässt sich nicht berechnen, dein bisheriger Stand bleibt offen' : err.message); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -686,11 +690,11 @@
   function beginn() {   // Gespeicherten Stand holen. Ist er unlesbar, bleibt eine Kopie im Browser, sonst überschriebe ihn die nächste Änderung
     let text = null, alt = []; try { text = localStorage.getItem(KEY); alt = JSON.parse(localStorage.getItem(KEY + '.weg')); } catch (e) { /* ohne Speicher oder ohne alte Meldung */ }
     alt = Array.isArray(alt) ? alt.filter(t => typeof t === 'string') : [];
-    if (!text) return E.example();
-    try { const { m, w } = lies(text); merk([...new Set([...alt, ...w])]); return m; } catch (e) {
-      let kopie = ''; try { localStorage.setItem(KEY + '.defekt', text); kopie = `. Eine Kopie liegt im Browserspeicher unter ${KEY}.defekt`; } catch (f) { /* kein Platz für die Kopie */ }
-      merk(['Der gespeicherte Stand war nicht lesbar, deshalb ist das Beispielhaus offen' + kopie]); return E.example();
+    if (text) try { const { m, w } = lies(text); D = E.derive(m); model = m; merk([...new Set([...alt, ...w])]); return; } catch (e) {
+      let kopie = false; try { const da = localStorage.getItem(KEY + '.defekt'); if (da === null) localStorage.setItem(KEY + '.defekt', text); kopie = da === null || da === text; } catch (f) { /* kein Platz für die Kopie, die Meldung sagt es */ }
+      if (!kopie) altText = text; merk([...new Set([...alt, 'Der gespeicherte Stand war nicht lesbar, deshalb ist das Beispielhaus offen. ' + (kopie ? `Eine Kopie liegt im Browserspeicher unter ${KEY}.defekt` : 'Es gibt keine Kopie davon: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch')])]);
     }
+    model = E.example(); D = E.derive(model);
   }
-  model = beginn(); D = E.derive(model); draw(); if (weg.length) flash(wegText(weg));
+  beginn(); draw(); if (weg.length) flash(wegText(weg));
 })();

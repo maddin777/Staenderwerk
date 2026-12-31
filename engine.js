@@ -65,7 +65,7 @@
   const GRUND0 = { breite: 400, seite: 400, abstand: 1500, kies: 200 };
   function readGrund(g, weg = []) {
     const out = {}; if (g === undefined) return out; if (!g || typeof g !== 'object' || Array.isArray(g)) { weg.push('Fundament insgesamt'); return out; }
-    for (const k of Object.keys(g)) { const l = Object.keys(GRUND).includes(k) && GRUND[k], v = g[k]; if (l && typeof v === 'number' && v >= l[0] && v <= l[1]) out[k] = v; else weg.push(`Fundament, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
+    for (const k of Object.keys(g)) { const l = Object.keys(GRUND).includes(k) && GRUND[k], v = g[k]; if (l && typeof v === 'number' && v >= l[0] && v <= l[1]) out[k] = v; else weg.push(`Fundament, ${wert(k)} = ${wert(v)}`); }
     return out;
   }
   /* model.balken: Holzboden und Deckenbalken. boden und decke sind '', 'holz' oder 'ohne'; leer = Startwert (Holzboden nur bei Punktfundamenten, Decke nie).
@@ -76,7 +76,7 @@
     const out = {}; if (b === undefined) return out; if (!b || typeof b !== 'object' || Array.isArray(b)) { weg.push('Boden und Decke insgesamt'); return out; }
     for (const k of Object.keys(b)) {
       const v = b[k], l = Object.keys(BALKEN).includes(k) && BALKEN[k];
-      if (l ? typeof v === 'number' && v >= l[0] && v <= l[1] : (k === 'boden' || k === 'decke') && HOLZ.includes(v)) out[k] = v; else weg.push(`Boden und Decke, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`);
+      if (l ? typeof v === 'number' && v >= l[0] && v <= l[1] : (k === 'boden' || k === 'decke') && HOLZ.includes(v)) out[k] = v; else weg.push(`Boden und Decke, ${wert(k)} = ${wert(v)}`);
     }
     return out;
   }
@@ -85,7 +85,7 @@
   function readPreise(p, weg = []) {
     const out = {}; if (p === undefined) return out; if (!p || typeof p !== 'object' || Array.isArray(p)) { weg.push('Preise insgesamt'); return out; }
     if (Object.keys(p).length > 300) weg.push(`Preise: ${Object.keys(p).length - 300} über der Höchstzahl von 300`);
-    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,15})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
+    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,15})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${wert(k)} = ${wert(v)}`); }
     return out;
   }
   function balkenOf(model) {
@@ -1034,12 +1034,14 @@
   const STOCK = [500, 20000], WAHLEN = { roofType: Object.keys(ROOFS), ridgeDir: ['auto', 'x', 'y'], eave: ['S', 'N', 'W', 'O'], cut: [0, 1, 5, 10], blocking: [true, false] };
   const REGELNAME = { height: 'Wandhöhe', cc: 'Stielabstand', t: 'Holzdicke', extDepth: 'Tiefe Außenwand', intDepth: 'Tiefe Innenwand', topPlates: 'Rähmlagen', blockMax: 'Riegelabstand', h1: 'Sturzhöhe bis 1.200', h2: 'Sturzhöhe bis 1.800', h3: 'Sturzhöhe bis 2.400', h4: 'Sturzhöhe darüber', pitch: 'Dachneigung', overhang: 'Dachüberstand', roofCC: 'Sparrenabstand', rafterH: 'Sparrenhöhe', kerf: 'Sägeschnitt', panelW: 'Plattenbreite', panelH: 'Plattenlänge', sheetWaste: 'Zuschlag', slab: 'Dicke der Bodenplatte', price: 'Holzpreis', roofType: 'Dachform', ridgeDir: 'Firstrichtung', eave: 'Traufseite', cut: 'Zuschnitt vereinfachen', blocking: 'Querriegel', stock: 'Lagerlänge', preset: 'Vorgabe' };
   function readRegeln(q, weg = []) {
-    if (!q || typeof q !== 'object' || Array.isArray(q)) { weg.push('Regeln insgesamt'); q = {}; }
+    if (!q || typeof q !== 'object' || Array.isArray(q)) q = {};
     const fort = k => weg.push(`${REGELNAME[k]} = ${wert(q[k])}`), bekannt = Object.keys(PRESETS).includes(q.preset), preset = bekannt ? q.preset : 'de', rules = { ...PRESETS[preset], preset }; if (q.preset !== undefined && !bekannt) fort('preset');
-    if (q.roofOn === false) rules.roofType = 'none';   // Dateien der ersten Fassung
+    if (q.roofOn === false) rules.roofType = 'none'; else if (q.roofOn !== undefined && q.roofOn !== true) weg.push(`Dach an oder aus = ${wert(q.roofOn)}`);   // Dateien der ersten Fassung
+    // Jede bisherige Fassung hat alle Regeln gespeichert. Fehlt eine, ist die Datei beschädigt
+    const leer = Object.keys(PRESETS.de).filter(k => k !== 'name' && q[k] === undefined && !(k === 'roofType' && q.roofOn !== undefined)); if (leer.length && Object.keys(q).length) weg.push(`Fehlende Regeln: ${leer.map(k => REGELNAME[k]).join(', ')}`); else if (leer.length) weg.push('Regeln insgesamt');
     for (const k of Object.keys(q)) {
       const v = q[k]; if (['name', 'preset', 'roofOn'].includes(k)) continue;
-      if (Object.keys(REGELN).includes(k)) { if (typeof v === 'number' && v >= REGELN[k][0] && v <= REGELN[k][1] && (k !== 'topPlates' || Number.isInteger(v))) rules[k] = v; else fort(k); }
+      if (Object.keys(REGELN).includes(k)) { if (typeof v === 'number' && v >= REGELN[k][0] && v <= REGELN[k][1] && (k !== 'topPlates' || Number.isInteger(v))) rules[k] = v; else if (k === 'height' && typeof v === 'number' && v > REGELN.height[0] - 20 && v < REGELN.height[1] + 20) { rules.height = v < REGELN.height[0] ? REGELN.height[0] : REGELN.height[1]; weg.push(`Wandhöhe = ${wert(v)}, gesetzt auf ${rules.height}`); } else fort(k); }   // „Optimieren“ ging in früheren Fassungen knapp über die Grenze
       else if (Object.keys(WAHLEN).includes(k)) { if (WAHLEN[k].includes(v)) rules[k] = v; else fort(k); }
       else if (k === 'stock' && Array.isArray(v)) { const gut = v.filter(x => typeof x === 'number' && x >= STOCK[0] && x <= STOCK[1]); if (gut.length < v.length || !v.length) weg.push(`${REGELNAME.stock} = ${v.length ? v.filter(x => !gut.includes(x)).slice(0, 5).map(wert).join(', ') : 'leer'}`); if (gut.length) rules.stock = gut; }
       else if (k === 'stock') fort(k); else weg.push(`Regel ${wert(k)}`);
@@ -1051,20 +1053,28 @@
     for (const k of Object.keys(b)) { if (!Object.keys(BAU).includes(k)) { weg.push(`Gebäude, ${wert(k)}`); continue; } bau[k] = pick(b[k], BAU[k]); if (b[k] !== bau[k]) weg.push(`${NAME[k]} = ${wert(b[k])}`); }
     return bau;
   }
+  /* Grenze für Häuser, deren Berechnung den Browser anhalten würde. Gilt beim Zeichnen und für Dateien. Leer heißt: passt */
+  function zuGross(m) {
+    const alle = [...m.segs, ...m.ops, ...(m.beams || []), ...(m.posts || [])]; if (alle.some(o => Object.values(o).some(v => typeof v === 'number' && !(Math.abs(v) <= 1e6)))) return 'Ein Maß liegt zu weit außerhalb';
+    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; if (weit(x) > 1e5 || weit(y) > 1e5) return 'Das Haus ist größer als 100 m, das berechnet das Tool nicht';
+    return new Set(x.map(r1)).size * new Set(y.map(r1)).size > 400 ? 'Zu viele verschiedene Wandachsen, das berechnet das Tool nicht' : '';
+  }
   /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was nicht übernommen wurde; die Oberfläche zeigt es an */
   function sanitize(m, weg = []) {
     if (!m || !Array.isArray(m.segs) || !Array.isArray(m.ops)) throw new Error('Das ist keine Ständerwerk-Datei');
     const num = v => { if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e6) throw new Error('Die Datei enthält ungültige Maße'); return v; }, rules = readRegeln(m.rules, weg);
     const liste = (a, name) => { if (a === undefined) return []; if (!Array.isArray(a)) { weg.push(`${name} insgesamt`); return []; } if (a.length > 500) weg.push(`${name}: ${a.length - 500} über der Höchstzahl von 500`); if (a.some(e => !e || typeof e !== 'object')) throw new Error('Die Datei enthält ungültige Maße'); return a.slice(0, 500); };
     const gerade = (a, name, ok) => { const g = a.filter(ok); if (g.length < a.length) weg.push(`${name}: ${a.length - g.length} schräg oder ohne Länge`); return g; };
-    const segs = gerade(liste(m.segs, 'Wände').map(s => ({ x1: num(s.x1), y1: num(s.y1), x2: num(s.x2), y2: num(s.y2) })), 'Wände', s => Math.abs(s.x1 - s.x2) < EPS || Math.abs(s.y1 - s.y2) < EPS);
-    const roh = liste(m.ops, 'Öffnungen'), fremd = roh.filter(p => !['door', 'window'].includes(p.kind) || !['h', 'v'].includes(p.o)).length; if (fremd) weg.push(`Öffnungen: ${fremd} mit unbekannter Art oder Richtung`);
-    const ops = roh.map((p, i) => ({ id: 'o' + (i + 1), kind: p.kind === 'door' ? 'door' : 'window', o: p.o === 'v' ? 'v' : 'h', x: num(p.x), y: num(p.y), w: num(p.w), h: num(p.h), sill: num(p.sill || 0), ...(p.kind === 'door' ? { hinge: p.hinge ? 1 : 0, side: p.side ? 1 : 0 } : {}) }));
+    const segs = gerade(liste(m.segs, 'Wände').map(s => ({ x1: num(s.x1), y1: num(s.y1), x2: num(s.x2), y2: num(s.y2) })), 'Wände', s => (Math.abs(s.x1 - s.x2) < EPS || Math.abs(s.y1 - s.y2) < EPS) && Math.max(Math.abs(s.x1 - s.x2), Math.abs(s.y1 - s.y2)) >= 1);
+    const roh = liste(m.ops, 'Öffnungen'), fremd = roh.filter(p => !['door', 'window'].includes(p.kind) || !['h', 'v'].includes(p.o)).length; if (fremd) weg.push(`Öffnungen: ${fremd} mit unbekannter Art oder Richtung`); const seite = v => v === undefined || [0, 1, true, false].includes(v), dreh = roh.filter(p => p.kind === 'door' && !(seite(p.hinge) && seite(p.side))).length; if (dreh) weg.push(`Türen: ${dreh} mit unklarem Anschlag`);
+    const ops = roh.map((p, i) => ({ id: 'o' + (i + 1), kind: p.kind === 'door' ? 'door' : 'window', o: p.o === 'v' ? 'v' : 'h', x: num(p.x), y: num(p.y), w: num(p.w), h: num(p.h), sill: p.sill === undefined ? 0 : num(p.sill), ...(p.kind === 'door' ? { hinge: p.hinge === 1 || p.hinge === true ? 1 : 0, side: p.side === 1 || p.side === true ? 1 : 0 } : {}) }));
     const size = v => { const n = Math.min(600, Math.max(20, num(v))); if (n !== v) weg.push(`Querschnitt ${v} mm, begrenzt auf ${n}`); return n; };
     const beams = gerade(liste(m.beams, 'Pfetten').map((b, i) => ({ id: 'b' + (i + 1), x1: num(b.x1), y1: num(b.y1), x2: num(b.x2), y2: num(b.y2), w: size(b.w), h: size(b.h) })), 'Pfetten', b => (Math.abs(b.x1 - b.x2) < EPS) !== (Math.abs(b.y1 - b.y2) < EPS));
     const posts = liste(m.posts, 'Pfosten').map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau: readBau(m.bau, weg), aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg), preise: readPreise(m.preise, weg) };
+    const name = typeof m.name === 'string' && m.name ? m.name.slice(0, 80) : 'Ohne Namen'; if (m.name !== undefined && m.name !== name) weg.push(typeof m.name === 'string' && m.name ? 'Name auf 80 Zeichen gekürzt' : 'Name'); for (const k of Object.keys(m)) if (!['name', 'rules', 'segs', 'ops', 'beams', 'posts', 'bau', 'aufbau', 'grund', 'balken', 'preise', 'movedTo'].includes(k)) weg.push(`Feld ${wert(k)}`);
+    const gross = zuGross({ segs, ops, beams, posts }); if (gross) throw new Error(gross);
+    return { name, rules, segs: normalize(segs), ops, beams, posts, bau: readBau(m.bau, weg), aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg), preise: readPreise(m.preise, weg) };
   }
 
-  root.Engine = { REGELN, STOCK, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { zuGross, REGELN, STOCK, PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

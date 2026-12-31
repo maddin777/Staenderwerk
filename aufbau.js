@@ -304,10 +304,12 @@
   }
   function fugen(f, teile) {   // Fugen zwischen zwei Platten, hinter denen auf mehr als 20 mm kein Holz liegt. An Wänden alle, bei liegenden Platten nur die Stöße an den kurzen Enden
     if (!f.holz) return []; const R = teile.flatMap((t, i) => (t.rects || []).map(r => ({ i, r }))), out = new Map();
-    for (const k of f.steht ? [0, 1] : [0]) for (const a of R) for (const b of R) {
+    for (const k of f.steht ? [0, 1] : [0]) { const ab = new Map(), an = new Map(); for (const b of R) { const m = Math.round(b.r[k]); if (!ab.has(m)) ab.set(m, []); ab.get(m).push(b); }   // nach Lage geordnet, sonst dauern große Häuser zu lang
+      const holz = e => { if (!an.has(e)) an.set(e, f.holz.filter(r => r[k] < e + 0.6 && r[k + 2] > e - 0.6).map(r => [r[1 - k], r[3 - k]])); return an.get(e); };
+    for (const a of R) for (const b of [-1, 0, 1].flatMap(d => ab.get(Math.round(a.r[k + 2]) + d) || [])) {
       if (a.i === b.i || Math.abs(a.r[k + 2] - b.r[k]) > 0.3) continue; const e = a.r[k + 2], q = 1 - k, von = Math.max(a.r[q], b.r[q]), bis = Math.min(a.r[q + 2], b.r[q + 2]); if (bis - von < 1) continue;
-      const offen = deckt(f.holz.filter(r => r[k] < e + 0.6 && r[k + 2] > e - 0.6).map(r => [r[q], r[q + 2]]), von, bis); if (offen > 20) { const key = k + '|' + Math.round(e); out.set(key, { waagerecht: k === 1, bei: e, offen: offen + (out.has(key) ? out.get(key).offen : 0) }); }
-    }
+      const offen = deckt(holz(e), von, bis); if (offen > 20) { const key = k + '|' + Math.round(e); out.set(key, { waagerecht: k === 1, bei: e, offen: offen + (out.has(key) ? out.get(key).offen : 0) }); }
+    } }
     return [...out.values()];
   }
   function strecken(f, v0, v1) {   // Stücke einer Reihe, in denen Boden liegt, und die Ränder des Bodens darin (bei L- und U-Form auch mitten in der Reihe)
