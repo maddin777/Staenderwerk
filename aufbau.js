@@ -1,0 +1,172 @@
+/* Ständerwerk – Schichten von Wand und Dach: Baustoffe, U-Wert mit Holzanteil, Gewicht, Feuchte-Hinweise.
+   Reine Funktionen ohne Oberfläche. Eingang sind Modell und Flächen aus engine.js, das Modell wird nie verändert.
+   Alles hier ist eine Orientierung, kein Nachweis nach Norm.
+
+   Baustoffe: Jeder Wert steht als [Wert(e), Quelle]. Was in keiner gelesenen Quelle steht, ist null und fehlt dann sichtbar
+   im Ergebnis; es wird nie geschätzt oder still mit 0 gerechnet. */
+(function (root) {
+  'use strict';
+  const GELESEN = '31.12.2026';
+  const BNW = 'https://www.baunetzwissen.de/', DAEMM = BNW + 'daemmstoffe/fachwissen/daemmstoffe/', OHNE = 'Seite ohne Datum';
+  const QUELLEN = {
+    trd: { name: 'Region Brüssel, Transmissie Referentie Document, Tabellen 1, 2, A.12, A.13', stand: 'Fassung 2021', url: 'https://document.environnement.brussels/opac_css/elecfile/Bijlage_TRD_2021' },
+    kvh: { name: 'Technische Informationen KVH, Duobalken, Triobalken, Tabelle 5.4 (C24) und Rechenwerte', stand: '03/2016', url: 'https://www.ghz-cham.de/files/downloads/Technische-Informationen-KVH_DUO_Triobalken.pdf' },
+    ec1: { name: 'Becker/Rautenstrauch, Ingenieurholzbau nach Eurocode 5, Tabelle A3.1 (Auszug DIN EN 1991-1-1)', stand: '2012', url: 'https://application.wiley-vch.de/books/sample/3433030138_c01.pdf' },
+    rigips: { name: 'Produktdatenblatt Rigips Bauplatte RB 12,5 (ein Hersteller, Mindestwerte)', stand: '09.11.2026', url: 'https://rigips.de/documents/produktdatenblatt/produktdatenblatt-rigips-bauplatte-rb-12-5.pdf' },
+    mu: { name: 'Baunetz Wissen, µ nach DIN 4108-4:2017-03 und DIN EN ISO 10456:2010-05', stand: OHNE, url: BNW + 'bauphysik/fachwissen/feuchteschutz/stoffeigenschaften-und-wasserdampfdiffusionswiderstand-4383625' },
+    sd: { name: 'Baunetz Wissen, nachweisfreie Bauteile nach DIN 68800-2 und DIN 4108-3', stand: OHNE, url: BNW + 'holz/fachwissen/waerme--und-feuchteschutz/nachweisfreie-bauteile-8607053' },
+    steinwolle: { name: 'Baunetz Wissen, Steinwolle', stand: OHNE, url: DAEMM + 'steinwolle-5326856' },
+    glaswolle: { name: 'Baunetz Wissen, Glaswolle', stand: OHNE, url: DAEMM + 'glaswolle-8311726' },
+    zellulose: { name: 'Baunetz Wissen, Zellulose', stand: OHNE, url: DAEMM + 'zellulose-793615' },
+    holzfaser: { name: 'Baunetz Wissen, Holzfasern', stand: OHNE, url: DAEMM + 'holzfasern-152200' },
+    hanf: { name: 'Baunetz Wissen, Hanf', stand: OHNE, url: DAEMM + 'hanf-152196' },
+    ziegel: { name: 'Baunetz Wissen, Flachdachpfannen einschließlich Lattung 0,55 kN/m²', stand: OHNE, url: BNW + 'bauen-im-bestand/fachwissen/dach-deckungen/ziegel-148288' }
+  };
+
+  /* lam W/mK, rho kg/m³, mu [kleinster, größter Wert], kg kg/m² fest, sd in m fest, d Startdicke in mm.
+     Dämmstoffe: ungünstiges Ende der Spanne (größtes λ, größte Rohdichte). luft = Hinterlüftung direkt hinter dieser Schicht:
+     Sie und alles weiter außen zählt weder für den U-Wert noch für die Feuchte, wohl aber für Gewicht und Menge. */
+  const KN = 1000 / 9.81;   // kN/m³ -> kg/m³
+  const holz = { lam: [0.13, 'trd'], rho: [420, 'kvh'], mu: [[40, 40], 'kvh'] };
+  const STOFFE = {
+    gipskarton: { name: 'Gipskartonplatte', d: 12.5, lam: [0.25, 'rigips'], rho: [680, 'rigips'], mu: [[4, 10], 'rigips'] },
+    profilholz: { name: 'Profilholz', d: 20, ...holz },
+    osb: { name: 'OSB-Platte', d: 15, lam: [0.13, 'trd'], rho: [650, 'trd'], mu: [[30, 50], 'mu'] },
+    sperrholz: { name: 'Nadelsperrholz', d: 15, lam: [0.13, 'trd'], rho: [5 * KN, 'ec1'], mu: null },
+    spanplatte: { name: 'Spanplatte', d: 16, lam: [0.18, 'trd'], rho: [8 * KN, 'ec1'], mu: null },
+    dampfbremse: { name: 'Dampfbremse', folie: true, sd: 2 },   // sd ist eine Annahme ohne Quelle und wird so angezeigt
+    glaswolle: { name: 'Glaswolle', daemm: true, lam: [0.040, 'glaswolle'], rho: [40, 'glaswolle'], mu: [[1, 2], 'glaswolle'] },
+    steinwolle: { name: 'Steinwolle', daemm: true, lam: [0.045, 'steinwolle'], rho: null, mu: [[1, 2], 'steinwolle'] },
+    zellulose: { name: 'Zellulose', daemm: true, lam: [0.040, 'zellulose'], rho: [60, 'zellulose'], mu: [[1, 2], 'zellulose'] },
+    holzfasermatte: { name: 'Holzfasermatte', daemm: true, lam: [0.052, 'holzfaser'], rho: [55, 'holzfaser'], mu: [[1, 3], 'holzfaser'] },
+    hanf: { name: 'Hanfmatte', daemm: true, lam: [0.048, 'hanf'], rho: [90, 'hanf'], mu: [[1, 2], 'hanf'] },
+    holzfaserplatte: { name: 'Holzfaserplatte', d: 40, lam: [0.052, 'holzfaser'], rho: [270, 'holzfaser'], mu: [[2, 5], 'holzfaser'] },
+    zementplatte: { name: 'Zementgebundene Platte', d: 16, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    schalung: { name: 'Holzschalung', d: 24, ...holz },
+    holzluft: { name: 'Holzfassade, hinterlüftet', d: 20, luft: true, ...holz },
+    holzdirekt: { name: 'Holzfassade ohne Hinterlüftung', d: 20, ...holz },
+    zementluft: { name: 'Zementplatten, hinterlüftet', d: 12, luft: true, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    putz: { name: 'Kalkputz auf Putzträgerplatte', d: 10, lam: [1.20, 'trd'], rho: [1600, 'trd'], mu: [[15, 35], 'mu'] },
+    ziegel: { name: 'Dachziegel mit Lattung', flach: true, luft: true, kg: [0.55 * KN, 'ziegel'] },
+    blech: { name: 'Blechdach, hinterlüftet', flach: true, luft: true, kg: null },
+    bitumen: { name: 'Bitumenbahn ohne Hinterlüftung', d: 5, lam: null, rho: null, mu: [[20000, 20000], 'mu'] }
+  };
+  const PLATTEN = ['osb', 'sperrholz', 'spanplatte'], DAEMMUNG = ['glaswolle', 'steinwolle', 'zellulose', 'holzfasermatte', 'hanf'];
+  const WAHL = {   // Platz -> wählbare Stoffe, dazu immer „ohne“
+    innen: ['gipskarton', 'profilholz'], platteInnen: PLATTEN, folie: ['dampfbremse'], gefach: DAEMMUNG,
+    platteAussen: ['osb', 'holzfaserplatte', 'schalung', 'sperrholz', 'zementplatte'], fassade: ['holzluft', 'zementluft', 'holzdirekt', 'putz'], deckung: ['ziegel', 'blech', 'bitumen']
+  };
+  const PLATZ = { innen: 'Raumseite', platteInnen: 'Platte innen', folie: 'Dampfbremse', gefach: 'Gefach', platteAussen: 'Platte außen', fassade: 'Fassade', deckung: 'Eindeckung' };
+  const TEIL = { wand: 'Außenwand', dach: 'Dach' };
+
+  /* ---------- Startwerte ----------
+     Unbeheizt gedachte Gebäude bleiben ungedämmt. Ohne Gebäudeart gilt der gedämmte Aufbau. */
+  const KALT = ['garten', 'garage', 'stall'];
+  function start(art, roofType) {
+    const kalt = KALT.includes(art), flach = roofType === 'flach', o = 'ohne';
+    const drin = kalt ? { innen: o, platteInnen: o, folie: o, gefach: o } : { innen: 'gipskarton', platteInnen: o, folie: 'dampfbremse', gefach: 'glaswolle' };
+    return {
+      wand: { ...drin, platteInnen: kalt ? o : 'osb', platteAussen: kalt ? 'osb' : 'holzfaserplatte', fassade: 'holzluft' },
+      dach: { ...drin, platteAussen: kalt || flach ? 'schalung' : 'holzfaserplatte', deckung: flach ? 'bitumen' : 'ziegel' }
+    };
+  }
+
+  /* Welche eigenen Werte zu einem Stoff passen. Dämmung im Gefach hat keine eigene Dicke, deshalb Rohdichte statt kg/m² */
+  const felder = m => m.folie ? ['sd'] : m.flach ? ['kg'] : m.daemm ? ['lam', 'rho'] : ['d', 'lam', ...(m.rho ? [] : ['kg'])];
+
+  /* Wirksame Schichten von innen nach außen: eigene Wahl, sonst Startwert */
+  function schichten(model, teil) {
+    const R = model.rules, own = (model.aufbau && model.aufbau[teil]) || {}, s0 = start(model.bau ? model.bau.art : '', R.roofType)[teil];
+    return Object.keys(s0).map(platz => {
+      const w = own[platz], ok = w && (w.stoff === 'ohne' || WAHL[platz].includes(w.stoff)), stoff = ok ? w.stoff : s0[platz], m = STOFFE[stoff], v = {};
+      const e = { platz, stoff, eigen: !!ok, start: s0[platz], fremd: w && !ok ? w.stoff : '', stumm: [] }; if (!m) return e;
+      if (ok) for (const k of Object.keys(w)) if (felder(m).includes(k)) v[k] = w[k]; else if (k !== 'stoff') e.stumm.push(k);
+      const val = p => p ? p[0] : null;
+      Object.assign(e, { m, d: m.daemm ? (teil === 'wand' ? R.extDepth : R.rafterH) : m.folie || m.flach ? null : v.d || m.d, lam: v.lam || val(m.lam), mu: val(m.mu), rho: v.rho || val(m.rho) });
+      if (m.folie) { e.angenommen = v.sd === undefined; e.sd = e.angenommen ? m.sd : v.sd; e.mass = 0; }
+      if (v.kg !== undefined) { e.mass = v.kg; e.kgEigen = true; } else if (m.flach) e.mass = val(m.kg); else if (!m.folie) e.mass = e.rho === null ? null : e.rho * e.d / 1000;
+      return e;
+    });
+  }
+
+  /* ---------- U-Wert ----------
+     Verfahren mit oberem und unterem Grenzwert (EN ISO 6946). abschnitte: [{ f: Flächenanteil, R: [Widerstand je Schicht] }] */
+  function uWert(abschnitte, rsi, rse) {
+    const sum = a => a.reduce((x, y) => x + y, 0), n = abschnitte[0].R.length;
+    const oben = 1 / sum(abschnitte.map(a => a.f / (rsi + sum(a.R) + rse)));
+    let unten = rsi + rse; for (let j = 0; j < n; j++) unten += abschnitte.some(a => a.f && !a.R[j]) ? 0 : 1 / sum(abschnitte.map(a => a.f ? a.f / a.R[j] : 0));
+    const RT = (oben + unten) / 2; return { oben, unten, RT, U: 1 / RT, rc: RT - rsi - rse, gueltig: oben / unten <= 1.5 };
+  }
+
+  /* ---------- Feuchte ----------
+     Innen zählt der kleine µ-Wert, außen der große (ungünstige Annahme). Grenzen aus der Tabelle der nachweisfreien Bauteile.
+     Deren erste Zeile (außen bis 0,1 m) ist in der Quelle unklar gedruckt, deshalb gilt hier bis 0,3 m durchgehend innen mindestens 2,0 m.
+     Über 0,3 m verlangt die Quelle Vorfertigung oder geprüfte Luftdichtheit, deshalb steht dort immer „Nachweis nötig“. */
+  const SD = { aussen: 0.3, innen: 2 };
+  function feuchte(innen, aussen) {
+    const sd = (list, k) => list.reduce((a, e) => a + (e.sd !== undefined ? e.sd : e.mu[k] * e.d / 1000), 0), known = list => list.filter(e => e.sd !== undefined || e.mu), miss = [...innen, ...aussen].filter(e => e.sd === undefined && !e.mu).map(e => e.m.name);
+    const i = sd(known(innen), 0), a = sd(known(aussen), 1), out = { innen: i, aussen: a, fehlt: miss }, eps = 1e-9;
+    if (a > SD.aussen + eps) out.stufe = 'nachweis'; else if (aussen.some(e => miss.includes(e.m.name))) out.stufe = 'offen';
+    else if (i >= SD.innen - eps) out.stufe = 'passt'; else out.stufe = innen.some(e => miss.includes(e.m.name)) ? 'offen' : 'innen';
+    return out;
+  }
+
+  /* ---------- Alles für ein Bauteil ---------- */
+  function rechne(model, D, teil) {
+    const F = D.flaechen[teil]; if (!F || !(F.gefach > 0)) return { teil, leer: teil === 'dach' ? 'Es gibt keine Dachfläche: kein Dach gewählt oder der Grundriss ist nicht rechteckig.' : 'Es gibt noch keine Außenwand um einen Raum.' };
+    const R = model.rules, dach = teil === 'dach', list = schichten(model, teil), da = list.filter(e => e.m), at = p => list.find(e => e.platz === p), i0 = list.findIndex(e => e.platz === 'gefach');
+    const tief = dach ? R.rafterH : R.extDepth; if (!(tief > 0 && F.holz > 0 && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${dach ? 'Sparrenhöhe' : 'Wandtiefe'}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
+    const f = Math.min(1, F.holz / (dach ? F.deck : F.gefach)), aussenF = dach ? F.deck : F.aussen, hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
+    for (const e of list) if (e.fremd) sag(`${PLATZ[e.platz]}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gerechnet wird mit dem Startwert`, 'warn'); else if (e.stumm.length) sag(`${PLATZ[e.platz]}: Angaben aus der Datei, die nicht zu ${e.m ? e.m.name : 'dieser Schicht'} passen, zählen nicht (${e.stumm.join(', ')})`, 'warn');
+
+    // Flächen und Gewicht
+    for (const e of da) {
+      const i = list.indexOf(e); e.flaeche = i < i0 ? F.innen : i > i0 ? aussenF : F.gefach * (1 - f);
+      if (e.mass === null) fehlt.push(e.m.name); else e.kg = e.mass * e.flaeche;
+    }
+    const hoelzer = dach ? D.pieces.filter(p => p.wall === 'Dach') : D.walls.filter(w => w.cls === 'ext').flatMap(w => w.pieces), kgHolz = hoelzer.reduce((a, p) => a + p.sec[0] * p.sec[1] * p.len / 1e9, 0) * holz.rho[0];
+    const gewicht = { holz: kgHolz, schichten: da.reduce((a, e) => a + (e.kg || 0), 0), fehlt }; gewicht.summe = gewicht.holz + gewicht.schichten;
+
+    // Schichten, die für Wärme und Feuchte zählen: alles innerhalb der Hinterlüftung
+    const innen = da.filter(e => list.indexOf(e) < i0), rest = da.filter(e => list.indexOf(e) > i0), l = rest.findIndex(e => e.m.luft), aussen = l < 0 ? rest : rest.slice(0, l);
+    const g = at('gefach'), rsi = dach ? 0.10 : 0.13, rse = l < 0 ? 0.04 : rsi, RL = e => e.d / 1000 / e.lam;
+    const ohneLam = [...innen, ...aussen, ...(g.m ? [g] : [])].filter(e => !e.m.folie && !e.lam), zaehlt = e => !e.m.folie && e.lam, fest = [...innen, ...aussen].filter(zaehlt).map(RL);
+    let gefach = null;   // [Holz, Feld]; ein Gefach ohne Innenbekleidung ist offen und zählt nicht
+    if (g.m) gefach = [tief / 1000 / holz.lam[0], RL(g)]; else if (innen.some(e => !e.m.folie) && aussen.length) {
+      gefach = [tief / 1000 / holz.lam[0], dach ? 0.16 : 0.18]; sag(`Das leere Gefach ist als ruhende Luftschicht mit ${gefach[1].toLocaleString('de-DE')} m²K/W gerechnet`);
+    }
+    const u = uWert(gefach ? [{ f, R: [...fest, gefach[0]] }, { f: 1 - f, R: [...fest, gefach[1]] }] : [{ f: 1, R: fest }], rsi, rse);
+    if (!u.gueltig) sag('Holz und Gefach unterscheiden sich hier so stark, dass das vereinfachte Verfahren nicht mehr gilt. Der U-Wert ist nur ein Anhalt', 'warn');
+    if (ohneLam.length) sag(`Ohne λ und deshalb im U-Wert weggelassen: ${ohneLam.map(e => e.m.name).join(', ')}`);
+    if (fehlt.length) sag(`Ohne Gewicht: ${fehlt.join(', ')}. Die Summe ist deshalb zu klein`, 'warn');
+
+    // Hinweise zu Feuchte und Wetterschutz
+    let fe = null; const z = v => (Math.round(v * 100) / 100).toLocaleString('de-DE');
+    if (g.m) {
+      fe = feuchte(innen, aussen); const werte = `sd innen ${z(fe.innen)} m, außen ${z(fe.aussen)} m`;
+      if (fe.stufe === 'passt') sag(`Feuchte: ${werte}. Das liegt im Bereich, der nach der gelesenen Tabelle ohne Rechnung auskommt. Voraussetzung sind trockenes Holz und eine luftdichte Raumseite`, 'gut');
+      if (at('folie').m && at('folie').angenommen) sag(`Für die Dampfbremse sind ${z(at('folie').sd)} m nur angenommen. Trag den sd-Wert deines Produkts ein, davon hängt das Ergebnis ab`, 'warn');
+      if (fe.stufe === 'innen') sag(`Feuchte: ${werte}. Innen sollten es mindestens ${z(SD.innen)} m sein, sonst kann Tauwasser im Gefach entstehen. Dampfbremse einplanen`, 'warn');
+      if (fe.stufe === 'nachweis') sag(`Feuchte: ${werte}. Außen über ${z(SD.aussen)} m braucht der Aufbau einen rechnerischen Nachweis durch eine Fachperson`, 'warn');
+      if (fe.stufe === 'offen') sag(`Feuchte: nicht zu beurteilen, für ${[...new Set(fe.fehlt)].join(', ')} ist kein µ-Wert hinterlegt`, 'warn');
+      if (!at('platteAussen').m && (l === 0 || !rest.length)) sag('Außen fehlt eine winddichte Schicht vor der Dämmung', 'warn');
+    } else sag('Feuchte nicht beurteilt: Die hinterlegte Regel gilt nur für gedämmte Gefache');
+    if (dach && R.roofType === 'flach' && l < 0 && (g.m || [...innen, ...aussen].some(e => e.lam && e.lam < 0.1))) sag('Gedämmtes Flachdach ohne Hinterlüftung: Diese Bauart ist besonders empfindlich gegen Feuchte', 'warn');
+    if (!dach && !at('fassade').m) sag(at('platteAussen').m ? `${at('platteAussen').m.name} ohne Fassade ist dem Wetter ausgesetzt` : 'Die Wand hat außen keine Bekleidung', 'warn');
+    if (!dach && at('fassade').stoff === 'putz' && at('platteAussen').stoff !== 'holzfaserplatte') sag('Putz braucht eine Putzträgerplatte, zum Beispiel aus Holzfaser', 'warn');
+    if (dach && !at('deckung').m) sag('Das Dach hat keine Eindeckung', 'warn');
+    if (dach && R.roofType === 'flach' && at('deckung').stoff === 'ziegel') sag('Dachziegel passen nicht auf ein Flachdach', 'warn');
+    if (dach && at('deckung').stoff === 'bitumen' && !at('platteAussen').m) sag('Die Bitumenbahn braucht eine Schalung oder Platte darunter', 'warn');
+    if (dach && F.giebel > 0) sag(`Wandflächen über dem Rähm (Giebel${R.roofType === 'pult' ? ' und hohe Seite' : ''}, rund ${z(F.giebel)} m²) sind nirgends enthalten`);
+    if (!dach && F.frei > 0.001) sag(`${z(F.frei)} m Außenwand grenzen an keinen Raum, ihre Schichten sind nicht enthalten`, 'warn');
+    return { teil, liste: list, f, ...u, rsi, rse, feuchte: fe, gewicht, flaechen: F, hinweise };
+  }
+
+  /* Vergleich mit den Länderwerten: jede Zeile gilt nur für ihren Fall, ob er zutrifft, entscheidet der Nutzer.
+     Rc (Niederlande) zählt ohne Übergangswiderstände und umgekehrt: größer ist besser. */
+  function vergleich(erg, zeilen) {
+    return zeilen.map(e => { const soll = e[erg.teil], ist = e.art === 'rc' ? erg.rc : erg.U; return { zeile: e, soll, ist, ok: soll === null ? null : e.art === 'rc' ? ist >= soll : ist <= soll }; });
+  }
+
+  root.Aufbau = { GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, felder, start, schichten, uWert, feuchte, rechne, vergleich };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

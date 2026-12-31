@@ -37,7 +37,28 @@
   const BAU = { art: ARTEN, land: LAENDER, fundament: FUNDAMENTE };   // Feld -> erlaubte Werte
   const pick = (v, list) => typeof v === 'string' && Object.keys(list).includes(v) ? v : '';
   const noBau = () => ({ art: '', land: '', fundament: '' });
-  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau() });
+  /* model.aufbau: Schichten je Bauteil auf festen Plätzen, von innen nach außen. Gespeichert wird nur die eigene Wahl
+     { stoff, d (mm), lam (W/mK), sd (m), kg (kg/m²), rho (kg/m³) }. Fehlt ein Platz, gilt der Startwert aus aufbau.js; stoff 'ohne' heißt bewusst keine Schicht.
+     Die Gefachdicke steht nie hier, sie folgt aus Wandtiefe und Sparrenhöhe. */
+  const PLAETZE = { wand: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'fassade'], dach: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'deckung'] };
+  const SCHICHT = { d: [1, 500], lam: [0.01, 5], sd: [0, 2000], kg: [0, 500], rho: [5, 3000] };   // Feld -> erlaubter Bereich
+  const noAufbau = () => ({ wand: {}, dach: {} });
+  /* Aus einer Datei: nur bekannte Plätze, Stoffnamen nach Muster und Zahlen im Bereich. Was nicht passt, landet als Text in „weg“ und wird angezeigt. */
+  function readAufbau(a, weg = []) {
+    const out = noAufbau(), obj = o => o && typeof o === 'object' && !Array.isArray(o), wert = v => String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 30);
+    if (a === undefined) return out; if (!obj(a)) { weg.push('Schichten insgesamt'); return out; }
+    for (const t of Object.keys(a)) {
+      if (!Object.keys(PLAETZE).includes(t) || !obj(a[t])) { weg.push(`Bauteil ${wert(t)}`); continue; }
+      for (const p of Object.keys(a[t])) {
+        const e = a[t][p], wo = `${t}, ${wert(p)}`; if (!PLAETZE[t].includes(p) || !obj(e)) { weg.push(wo); continue; }
+        if (typeof e.stoff !== 'string' || !/^[a-zA-Z0-9]{1,24}$/.test(e.stoff)) { weg.push(`${wo}: Baustoff ${wert(e.stoff)}`); continue; }
+        out[t][p] = { stoff: e.stoff };
+        for (const k of Object.keys(e)) if (k !== 'stoff') { const v = e[k], l = SCHICHT[k]; if (e.stoff !== 'ohne' && l && typeof v === 'number' && v >= l[0] && v <= l[1]) out[t][p][k] = v; else weg.push(`${wo}: ${wert(k)} = ${wert(v)}`); }
+      }
+    }
+    return out;
+  }
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau() });
 
   function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
     const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
@@ -523,7 +544,7 @@
       if (side[0] === 'l') longBeam('Mittelpfette', [t, R.h4], walm ? w : 0, walm ? L - w : L, b, z);
       else longBeam('Mittelpfette', [t, R.h4], w + t / 2, S - w - t / 2, b, z, true);
     }
-    return { pieces: out, notes, overhang: ov, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
+    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
   }
 
   /* ---------- Zuschnitt und Einkauf ---------- */
@@ -654,6 +675,43 @@
     return { pieces, issues, posts, autos };
   }
 
+  /* ---------- Flächen der Gebäudehülle (m²) ----------
+     An den Ecken ist die Außenseite länger und die Raumseite kürzer als das Ständerwerk, deshalb drei Flächen je Wand.
+     Öffnungen sind überall abgezogen. Wandstücke, die an keinen Raum grenzen, zählen nicht mit und stehen in frei (m). */
+  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb
+    const all = [...plus, ...minus], xs = uniq(all.flatMap(r => [r[0], r[2]])), ys = uniq(all.flatMap(r => [r[1], r[3]])), inn = (r, x, y) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
+    const on = (x, y) => plus.some(r => inn(r, x, y)) && !minus.some(r => inn(r, x, y));
+    for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+      const [a, b, c, d] = [xs[i], xs[i + 1], ys[j], ys[j + 1]], x = (a + b) / 2, y = (c + d) / 2; if (!on(x, y)) continue;
+      const near = (k, l) => [l ? x : k < 0 ? (xs[i - 1] + a) / 2 : (b + xs[i + 2]) / 2, l ? (l < 0 ? (ys[j - 1] + c) / 2 : (d + ys[j + 2]) / 2) : y];
+      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y); }
+    }
+  }
+  function hull(R, walls, rooms, slabRects, roofInfo) {
+    const H = R.height, rects = walls.map(wallRect), q = { aussen: 0, innen: 0, innenwand: 0, gefach: 0, holz: 0, oeffnung: 0, frei: 0 };
+    edges(slabRects, [], l => { q.aussen += l * H; });
+    for (const r of rooms) edges(r.cells, rects, (l, x, y) => { const w = walls.find((_, i) => { const c = rects[i]; return x > c[0] && x < c[2] && y > c[1] && y < c[3] && walls[i].cls === 'ext'; }); q[w ? 'innen' : 'innenwand'] += l * H; });
+    for (const w of walls) {
+      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; continue; }
+      const iv = [];   // Stücke der Wand, die an einen Raum grenzen
+      for (const c of slabRects) { const [p0, p1, s0, s1] = w.o === 'h' ? [c[1], c[3], c[0], c[2]] : [c[0], c[2], c[1], c[3]]; if (w.c > p0 && w.c < p1 && Math.min(s1, w.a1) - Math.max(s0, w.a0) > EPS) iv.push([Math.max(s0, w.a0) - w.a0, Math.min(s1, w.a1) - w.a0]); }
+      iv.sort((a, b) => a[0] - b[0]); const run = []; for (const v of iv) { const l = run[run.length - 1]; if (l && v[0] <= l[1] + EPS) l[1] = Math.max(l[1], v[1]); else run.push(v.slice()); }
+      const cut = (a, b) => run.reduce((s, v) => s + Math.max(0, Math.min(b, v[1]) - Math.max(a, v[0])), 0), len = cut(0, w.len); q.frei += (w.len - len) / 1000;
+      const open = w.good.reduce((a, p) => { const m = opPos(p) - w.a0; return a + cut(m - p.w / 2, m + p.w / 2) * p.h; }, 0);
+      q.oeffnung += open; q.aussen -= open; q.innen -= open; q.gefach += len * H - open;
+      for (const p of w.pieces) if (p.d0 === 0) q.holz += cut(p.s0, p.s1) * (p.z1 - p.z0);
+    }
+    for (const k of ['aussen', 'innen', 'innenwand', 'gefach', 'holz', 'oeffnung']) q[k] /= 1e6;   // gefach = Ständerwerk ohne Öffnungen, holz = Anteil der Hölzer daran
+    let dach = null;
+    if (roofInfo) {
+      const { type, L, S, th } = roofInfo.geo, ov = roofInfo.overhang, cos = Math.cos(th), tan = Math.tan(th), D = R.extDepth, side = type === 'walm' ? 2 * ov : 0;
+      const holz = roofInfo.pieces.filter(p => /^(Sparren|Schifter|Gratsparren|Dachbalken)$/.test(p.role)).reduce((a, p) => a + p.roof.size[0] * Math.cos(p.roof.ang) * p.roof.size[1] / cos, 0);
+      dach = { type, deck: (L + side) * (S + 2 * ov) / cos / 1e6, gefach: L * S / cos / 1e6, innen: (L - 2 * D) * (S - 2 * D) / cos / 1e6, holz: holz / 1e6,
+        giebel: (type === 'sattel' ? S * S * tan / 2 : type === 'pult' ? S * S * tan + L * S * tan : 0) / 1e6 };   // Wandflächen über dem Rähm, für die es noch keine Hölzer gibt
+    }
+    return { wand: q, dach };
+  }
+
   function derive(model) {
     const R = model.rules, { walls, rooms } = topology(model.segs, R), issues = [], pieces = [];
     setLoads(model, walls); for (const w of walls) w.ops = [];
@@ -705,12 +763,12 @@
       const timber = w.pieces.filter(p => p.d0 === 0).reduce((a, p) => a + (p.s1 - p.s0) * (p.z1 - p.z0), 0);
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
-    const bau = bauOf(model);
+    const bau = bauOf(model), flaechen = hull(R, walls, rooms, slabRects, roofInfo);
     if (bau.fundament !== 'platte' && slabRects.length) issues.push({ text: `${FUNDAMENTE[bau.fundament]} gewählt: Mengen und 3D-Ansicht rechnen vorerst weiter mit einer Bodenplatte`, soft: true });
     const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
     q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
-    return { walls, rooms, pieces, cuts, buy, issues, q, bau, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
+    return { walls, rooms, pieces, cuts, buy, issues, q, bau, flaechen, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
 
   /* ---------- Zuschnitt vereinfachen ----------
@@ -800,7 +858,7 @@
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(),
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(),
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -808,8 +866,8 @@
     };
   }
 
-  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen */
-  function sanitize(m) {
+  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was von den Schichten nicht übernommen wurde */
+  function sanitize(m, weg) {
     if (!m || !Array.isArray(m.segs) || !Array.isArray(m.ops)) throw new Error('Das ist keine Ständerwerk-Datei');
     const num = v => { const n = Number(v); if (!Number.isFinite(n) || Math.abs(n) > 1e6) throw new Error('Die Datei enthält ungültige Maße'); return n; };
     const base = PRESETS[m.rules && m.rules.preset] || PRESETS.de, rules = { ...base, preset: m.rules && PRESETS[m.rules.preset] ? m.rules.preset : 'de' };
@@ -829,8 +887,8 @@
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
     const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau };
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

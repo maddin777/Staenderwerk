@@ -8,7 +8,7 @@
   const RED = '#c8321a', INK = '#1d2126';
 
   let model, D, view = 'plan', tool = 'sel', sel = null, wallKey = null, picked = null, snap = 100;
-  let undo = [], redo = [], report = null, cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
+  let undo = [], redo = [], report = null, weg = [], cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
   const DRAWN = ['plan', 'drei'];   // nur hier gibt es Werkzeuge und Tastenkürzel zum Zeichnen
   const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
 
@@ -320,14 +320,55 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${schichtHTML('wand')}${schichtHTML('dach')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
+  /* Schichten eines Bauteils: Auswahl je Platz, Ergebnis, Hinweise und Vergleich mit den Werten des Landes */
+  function schichtHTML(teil) {
+    const A = Aufbau, r = A.rechne(model, D, teil), titel = `<h3>${A.TEIL[teil]}: Schichten von innen nach außen</h3>`;
+    if (r.leer) return titel + `<p>${r.leer}</p>`;
+    const box = (e, k, v, label) => `<input class="n" inputmode="decimal" data-s="${teil}.${e.platz}" data-k="${k}" id="s-${teil}-${e.platz}-${k}" aria-label="${A.TEIL[teil]}, ${A.PLATZ[e.platz]}, ${label}" value="${v === null ? '' : String(Math.round(v * 1000) / 1000).replace('.', ',')}">`;
+    const name = s => s === 'ohne' ? 'ohne' : A.STOFFE[s].name;
+    const rows = r.liste.map(e => {
+      const wahl = `<select data-s="${teil}.${e.platz}" data-k="stoff" id="s-${teil}-${e.platz}-stoff" aria-label="${A.PLATZ[e.platz]}, Baustoff"><option value="">Startwert: ${name(e.start)}</option>${['ohne', ...A.WAHL[e.platz]].map(s => `<option value="${s}" ${e.eigen && s === e.stoff ? 'selected' : ''}>${name(s)}</option>`).join('')}</select>`;
+      if (!e.m) return [A.PLATZ[e.platz], wahl, '', '', '', ''];
+      const hat = k => A.felder(e.m).includes(k), kenn = [hat('sd') ? `sd ${box(e, 'sd', e.sd, 'sd-Wert in m')} m` : '', hat('lam') ? `λ ${box(e, 'lam', e.lam, 'Wärmeleitfähigkeit in W/mK')}` : '',
+        hat('kg') ? `${box(e, 'kg', e.mass, 'Gewicht in kg/m²')} kg/m²` : '', hat('rho') && !e.m.rho ? `${box(e, 'rho', e.rho, 'Rohdichte in kg/m³')} kg/m³` : ''].filter(Boolean).map(x => `<span class="k">${x}</span>`).join('');
+      return [A.PLATZ[e.platz], wahl, e.d === null ? '' : e.m.daemm ? mm(e.d) : box(e, 'd', e.d, 'Dicke in mm'), kenn, num(e.flaeche, 1) + '\u00a0m²', e.m.folie ? '' : e.mass === null ? '<span class="none">fehlt</span>' : num(e.kg) + '\u00a0kg'];
+    });
+    const land = model.bau.land && Laender.WERTE[model.bau.land], ref = v => v === null ? 'keine Anforderung' : num(v, 2);
+    const vgl = !land ? '<p class="note">Wähle oben ein Land, dann steht hier der Vergleich mit dessen Werten.</p>' : land.u === Laender.NICHT ? `<p>Vergleich mit ${E.LAENDER[model.bau.land]}: <span class="none">${Laender.NICHT}</span></p>`
+      : table([`Vergleich mit ${E.LAENDER[model.bau.land]}, falls das zutrifft`, '>Vorgabe', '>Dein Aufbau', 'Ergebnis'], A.vergleich(r, land.u).map(v => {
+        const rc = v.zeile.art === 'rc', eh = rc ? ' m²K/W' : ' W/m²K', text = v.ok === null ? 'keine Anforderung' : v.zeile.art === 'ref' ? (v.ok ? 'mindestens so gut wie der Vergleichswert' : 'schlechter als der Vergleichswert, das ist kein Ausschluss') : v.ok ? 'erfüllt' : 'nicht erfüllt';
+        return [esc(v.zeile.fuer), v.soll === null ? '' : (rc ? 'Rc mindestens ' : v.zeile.art === 'ref' ? 'U Vergleich ' : 'U höchstens ') + ref(v.soll) + eh, (rc ? 'Rc ' : 'U ') + num(v.ist, v.soll !== null && !v.ok && num(v.ist, 2) === num(v.soll, 2) ? 4 : 2) + eh, text];
+      }));
+    return titel + table(['Schicht', 'Baustoff', '>Dicke mm', 'Kennwert', '>Fläche', '>Gewicht'], rows)
+      + `<div class="figs"><div><b>${num(r.U, 2)}</b>U-Wert, W/m²K</div><div><b>${num(r.f * 100)} %</b>Holzanteil im Gefach</div><div><b>${r.gewicht.fehlt.length ? 'über ' : ''}${num(r.gewicht.summe)} kg</b>Gewicht, davon ${num(r.gewicht.holz)} kg Holz</div></div>`
+      + r.hinweise.map(h => `<div class="issue${h.stufe === 'warn' ? '' : ' soft'}">${esc(h.text)}.</div>`).join('') + vgl;
+  }
+  function stoffHTML() {   // Quellen aller Baustoffe, damit jeder Wert nachlesbar ist
+    const A = Aufbau, q = p => { const s = A.QUELLEN[p[1]]; return `<small><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${esc(s.stand)}</small>`; }, none = '<span class="none">nicht hinterlegt</span>';
+    const cell = (p, f) => p === undefined ? '' : p === null ? none : f(p[0]) + q(p);
+    return `<p class="note"><b>Orientierung, kein Nachweis.</b> Der U-Wert folgt dem vereinfachten Verfahren mit oberem und unterem Grenzwert, der Holzanteil kommt aus den geplanten Hölzern. Nicht enthalten sind Fenster und Türen, Wärmebrücken an Ecken und Anschlüssen, Befestigungsmittel, die Lattung hinter Fassaden, das Gewicht der Dampfbremse, Schnee und Nutzlasten. Bei Dämmstoffen steht das ungünstige Ende der Spanne, der sd-Wert der Dampfbremse ist eine Annahme ohne Quelle: Trag die Werte aus dem Datenblatt deines Produkts ein. Die Dicke der Dämmung folgt aus Wandtiefe und Sparrenhöhe.</p>
+    <details><summary>Baustoffwerte und Quellen, gelesen am ${A.GELESEN}</summary>${table(['Baustoff', 'λ in W/mK', 'Gewicht', 'µ (feucht / trocken oder Spanne)'], Object.values(A.STOFFE).map(m => m.folie ? [esc(m.name), '', 'nicht gerechnet', `sd ${mm(m.sd)} m<small>Annahme ohne Quelle</small>`] : [esc(m.name), m.flach ? '' : cell(m.lam, v => num(v, 3)), m.flach ? cell(m.kg, v => num(v) + ' kg/m²') : cell(m.rho, v => num(v) + ' kg/m³'), m.flach ? '' : cell(m.mu, v => v[0] === v[1] ? num(v[0]) : v.map(x => num(x)).join(' / '))]))}
+    <p>Grenzen für die Feuchte-Hinweise: ${q(['', 'sd'])}</p></details>`;
+  }
+  $('v-bau').addEventListener('change', e => {   // Schichten: gespeichert wird nur, was hier eingegeben ist
+    const { s, k } = e.target.dataset; if (!s) return; const [teil, platz] = s.split('.'), id = e.target.id, all = { ...model.aufbau[teil] }, eff = Aufbau.schichten(model, teil).find(q => q.platz === platz);
+    if (k === 'stoff') { if (e.target.value) all[platz] = { stoff: e.target.value }; else delete all[platz]; }
+    else {
+      const n = { ...(eff.eigen ? all[platz] : {}), stoff: eff.stoff }, l = E.SCHICHT[k];   // ein eigener Wert hält auch den Baustoff fest
+      if (e.target.value.trim() === '') delete n[k]; else { const t = e.target.value.trim(), v = k === 'd' || t.includes(',') ? parse(t) : Number(t);   // bei Kennwerten ist ein Punkt immer das Komma, nie ein Tausenderpunkt
+        if (!Number.isFinite(v) || v < l[0] || v > l[1]) { flash(`Erlaubt sind ${String(l[0]).replace('.', ',')} bis ${mm(l[1])}`); drawBau(); return $(id).focus(); } n[k] = v; }
+      all[platz] = n;
+    }
+    set({ ...model, aufbau: { ...model.aufbau, [teil]: all } }); const f = $(id); if (f) f.focus();
+  });
   function landHTML(land) {   // Werte des Landes, jeder mit Quelle und Stand; fehlende stehen sichtbar als „nicht hinterlegt“
     const L = Laender, w = L.WERTE[land], none = `<span class="none">${L.NICHT}</span>`;
     const src = e => `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.quelle)}</a><small>${esc(e.stand)}</small>`, what = e => esc(e.fuer) + (e.hinweis ? `<small>${esc(e.hinweis)}</small>` : '');
     const u = v => v === null ? 'keine Anforderung' : num(v, 2), m = v => num(v / 1000, v % 100 ? 2 : 1) + ' m', list = a => a.map(mm).join(', ');
     const more = (name, v, text) => v === L.NICHT ? [[name, none, '']] : v.map(e => [name, text(e) + `<small>${what(e)}</small>`, src(e)]);
-    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. In die Berechnung gehen diese Werte noch nicht ein. Quellen gelesen am ${L.GELESEN}.</p>
+    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. Den Vergleich mit deinem Aufbau findest du oben bei Außenwand und Dach. Frosttiefe, Holz- und Plattenmaße gehen noch nicht in die Berechnung ein. Quellen gelesen am ${L.GELESEN}.</p>
     <h3>Wärmeschutz</h3>${w.u === L.NICHT ? `<p>${none}</p>` : table(['Gilt für', '>Außenwand', '>Dach', '>Boden auf Erdreich', '>Boden über Außenluft', 'Bedeutung', 'Quelle und Stand'], w.u.map(e => [what(e), u(e.wand), u(e.dach), u(e.boden), u(e.luft), `${L.ARTEN[e.art].name}<small>${L.ARTEN[e.art].einheit}</small>`, src(e)])) + (w.offen ? `<p>${none} für: ${esc(w.offen)}.</p>` : '')}
     <h3>Frosttiefe, Holz und Platten</h3>${table(['Thema', 'Angabe', 'Quelle und Stand'], [
       ...more('Frostfreie Gründung', w.frost, e => e.von === e.bis ? m(e.von) : `${m(e.von)} bis ${m(e.bis)}`),
@@ -430,7 +471,7 @@
     $('panel').innerHTML = s;
   }
   const LIM = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
-  const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
+  const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
   $('panel').addEventListener('change', e => {
     const el = e.target; if (el.id === 'preset') return set({ ...model, rules: { ...E.PRESETS[el.value], preset: el.value, price: model.rules.price, cut: model.rules.cut, roofType: model.rules.roofType, ridgeDir: model.rules.ridgeDir, eave: model.rules.eave, pitch: model.rules.pitch } });
     if (el.id === 'goal') { goal = +el.value; return; }
@@ -500,10 +541,10 @@
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { sel = picked = null; weg = []; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const m = E.sanitize(JSON.parse(await f.text())); sel = picked = null; View3D.reframe(); set(m); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const w = [], m = E.sanitize(JSON.parse(await f.text()), w); weg = w; sel = picked = null; View3D.reframe(); set(m); if (w.length) flash('Einige Angaben zu Schichten wurden nicht übernommen, siehe Reiter „Gebäude“'); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -526,6 +567,6 @@
   let seen = false; try { seen = !!localStorage.getItem(SEEN); } catch (e) { /* Hinweis zeigen */ }
   if (!seen) dlg.showModal();
 
-  let saved = null; try { saved = E.sanitize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { /* erster Start */ }
+  let saved = null; try { const w = []; saved = E.sanitize(JSON.parse(localStorage.getItem(KEY)), w); weg = w; } catch (e) { /* erster Start */ }
   model = saved || E.example(); D = E.derive(model); draw();
 })();

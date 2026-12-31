@@ -109,6 +109,12 @@ td { border-bottom: 1px solid var(--line); }
 td small { display: block; color: var(--mute); font-size: 13px; max-width: 48ch; }
 td small small { font-size: inherit; }
 .none { color: var(--mute); font-style: italic; }
+td select { min-width: 190px; }
+td input.n { width: 66px; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; background: var(--paper); text-align: right; font-variant-numeric: tabular-nums; }
+td .k { display: block; white-space: nowrap; }
+td .k + .k { margin-top: 4px; }
+details { margin: 12px 0; }
+summary { cursor: pointer; }
 .r { text-align: right; }
 .wallnav { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 14px; }
 .wallnav button { border-color: var(--line); }
@@ -242,7 +248,28 @@ td small small { font-size: inherit; }
   const BAU = { art: ARTEN, land: LAENDER, fundament: FUNDAMENTE };   // Feld -> erlaubte Werte
   const pick = (v, list) => typeof v === 'string' && Object.keys(list).includes(v) ? v : '';
   const noBau = () => ({ art: '', land: '', fundament: '' });
-  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau() });
+  /* model.aufbau: Schichten je Bauteil auf festen Plätzen, von innen nach außen. Gespeichert wird nur die eigene Wahl
+     { stoff, d (mm), lam (W/mK), sd (m), kg (kg/m²), rho (kg/m³) }. Fehlt ein Platz, gilt der Startwert aus aufbau.js; stoff 'ohne' heißt bewusst keine Schicht.
+     Die Gefachdicke steht nie hier, sie folgt aus Wandtiefe und Sparrenhöhe. */
+  const PLAETZE = { wand: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'fassade'], dach: ['innen', 'platteInnen', 'folie', 'gefach', 'platteAussen', 'deckung'] };
+  const SCHICHT = { d: [1, 500], lam: [0.01, 5], sd: [0, 2000], kg: [0, 500], rho: [5, 3000] };   // Feld -> erlaubter Bereich
+  const noAufbau = () => ({ wand: {}, dach: {} });
+  /* Aus einer Datei: nur bekannte Plätze, Stoffnamen nach Muster und Zahlen im Bereich. Was nicht passt, landet als Text in „weg“ und wird angezeigt. */
+  function readAufbau(a, weg = []) {
+    const out = noAufbau(), obj = o => o && typeof o === 'object' && !Array.isArray(o), wert = v => String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 30);
+    if (a === undefined) return out; if (!obj(a)) { weg.push('Schichten insgesamt'); return out; }
+    for (const t of Object.keys(a)) {
+      if (!Object.keys(PLAETZE).includes(t) || !obj(a[t])) { weg.push(`Bauteil ${wert(t)}`); continue; }
+      for (const p of Object.keys(a[t])) {
+        const e = a[t][p], wo = `${t}, ${wert(p)}`; if (!PLAETZE[t].includes(p) || !obj(e)) { weg.push(wo); continue; }
+        if (typeof e.stoff !== 'string' || !/^[a-zA-Z0-9]{1,24}$/.test(e.stoff)) { weg.push(`${wo}: Baustoff ${wert(e.stoff)}`); continue; }
+        out[t][p] = { stoff: e.stoff };
+        for (const k of Object.keys(e)) if (k !== 'stoff') { const v = e[k], l = SCHICHT[k]; if (e.stoff !== 'ohne' && l && typeof v === 'number' && v >= l[0] && v <= l[1]) out[t][p][k] = v; else weg.push(`${wo}: ${wert(k)} = ${wert(v)}`); }
+      }
+    }
+    return out;
+  }
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau() });
 
   function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
     const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
@@ -728,7 +755,7 @@ td small small { font-size: inherit; }
       if (side[0] === 'l') longBeam('Mittelpfette', [t, R.h4], walm ? w : 0, walm ? L - w : L, b, z);
       else longBeam('Mittelpfette', [t, R.h4], w + t / 2, S - w - t / 2, b, z, true);
     }
-    return { pieces: out, notes, overhang: ov, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
+    return { pieces: out, notes, overhang: ov, geo: { type, L, S, th }, ridge: flach ? H + h : pult ? H + (S + ov) * tan + h / cos : H + (S / 2) * tan + h / cos };
   }
 
   /* ---------- Zuschnitt und Einkauf ---------- */
@@ -859,6 +886,43 @@ td small small { font-size: inherit; }
     return { pieces, issues, posts, autos };
   }
 
+  /* ---------- Flächen der Gebäudehülle (m²) ----------
+     An den Ecken ist die Außenseite länger und die Raumseite kürzer als das Ständerwerk, deshalb drei Flächen je Wand.
+     Öffnungen sind überall abgezogen. Wandstücke, die an keinen Raum grenzen, zählen nicht mit und stehen in frei (m). */
+  function edges(plus, minus, hit) {   // ruft hit(Länge, x, y) für jedes Randstück von plus ohne minus; x, y liegt 1 mm außerhalb
+    const all = [...plus, ...minus], xs = uniq(all.flatMap(r => [r[0], r[2]])), ys = uniq(all.flatMap(r => [r[1], r[3]])), inn = (r, x, y) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
+    const on = (x, y) => plus.some(r => inn(r, x, y)) && !minus.some(r => inn(r, x, y));
+    for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+      const [a, b, c, d] = [xs[i], xs[i + 1], ys[j], ys[j + 1]], x = (a + b) / 2, y = (c + d) / 2; if (!on(x, y)) continue;
+      const near = (k, l) => [l ? x : k < 0 ? (xs[i - 1] + a) / 2 : (b + xs[i + 2]) / 2, l ? (l < 0 ? (ys[j - 1] + c) / 2 : (d + ys[j + 2]) / 2) : y];
+      for (const [k, l] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const p = near(k, l); if (!p.some(Number.isNaN) && on(...p)) continue; hit(l ? b - a : d - c, k < 0 ? a - 1 : k ? b + 1 : x, l < 0 ? c - 1 : l ? d + 1 : y); }
+    }
+  }
+  function hull(R, walls, rooms, slabRects, roofInfo) {
+    const H = R.height, rects = walls.map(wallRect), q = { aussen: 0, innen: 0, innenwand: 0, gefach: 0, holz: 0, oeffnung: 0, frei: 0 };
+    edges(slabRects, [], l => { q.aussen += l * H; });
+    for (const r of rooms) edges(r.cells, rects, (l, x, y) => { const w = walls.find((_, i) => { const c = rects[i]; return x > c[0] && x < c[2] && y > c[1] && y < c[3] && walls[i].cls === 'ext'; }); q[w ? 'innen' : 'innenwand'] += l * H; });
+    for (const w of walls) {
+      const op = w.good.reduce((a, p) => a + p.w * p.h, 0); if (w.cls !== 'ext') { q.innenwand -= 2 * op; continue; }
+      const iv = [];   // Stücke der Wand, die an einen Raum grenzen
+      for (const c of slabRects) { const [p0, p1, s0, s1] = w.o === 'h' ? [c[1], c[3], c[0], c[2]] : [c[0], c[2], c[1], c[3]]; if (w.c > p0 && w.c < p1 && Math.min(s1, w.a1) - Math.max(s0, w.a0) > EPS) iv.push([Math.max(s0, w.a0) - w.a0, Math.min(s1, w.a1) - w.a0]); }
+      iv.sort((a, b) => a[0] - b[0]); const run = []; for (const v of iv) { const l = run[run.length - 1]; if (l && v[0] <= l[1] + EPS) l[1] = Math.max(l[1], v[1]); else run.push(v.slice()); }
+      const cut = (a, b) => run.reduce((s, v) => s + Math.max(0, Math.min(b, v[1]) - Math.max(a, v[0])), 0), len = cut(0, w.len); q.frei += (w.len - len) / 1000;
+      const open = w.good.reduce((a, p) => { const m = opPos(p) - w.a0; return a + cut(m - p.w / 2, m + p.w / 2) * p.h; }, 0);
+      q.oeffnung += open; q.aussen -= open; q.innen -= open; q.gefach += len * H - open;
+      for (const p of w.pieces) if (p.d0 === 0) q.holz += cut(p.s0, p.s1) * (p.z1 - p.z0);
+    }
+    for (const k of ['aussen', 'innen', 'innenwand', 'gefach', 'holz', 'oeffnung']) q[k] /= 1e6;   // gefach = Ständerwerk ohne Öffnungen, holz = Anteil der Hölzer daran
+    let dach = null;
+    if (roofInfo) {
+      const { type, L, S, th } = roofInfo.geo, ov = roofInfo.overhang, cos = Math.cos(th), tan = Math.tan(th), D = R.extDepth, side = type === 'walm' ? 2 * ov : 0;
+      const holz = roofInfo.pieces.filter(p => /^(Sparren|Schifter|Gratsparren|Dachbalken)$/.test(p.role)).reduce((a, p) => a + p.roof.size[0] * Math.cos(p.roof.ang) * p.roof.size[1] / cos, 0);
+      dach = { type, deck: (L + side) * (S + 2 * ov) / cos / 1e6, gefach: L * S / cos / 1e6, innen: (L - 2 * D) * (S - 2 * D) / cos / 1e6, holz: holz / 1e6,
+        giebel: (type === 'sattel' ? S * S * tan / 2 : type === 'pult' ? S * S * tan + L * S * tan : 0) / 1e6 };   // Wandflächen über dem Rähm, für die es noch keine Hölzer gibt
+    }
+    return { wand: q, dach };
+  }
+
   function derive(model) {
     const R = model.rules, { walls, rooms } = topology(model.segs, R), issues = [], pieces = [];
     setLoads(model, walls); for (const w of walls) w.ops = [];
@@ -910,12 +974,12 @@ td small small { font-size: inherit; }
       const timber = w.pieces.filter(p => p.d0 === 0).reduce((a, p) => a + (p.s1 - p.s0) * (p.z1 - p.z0), 0);
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
-    const bau = bauOf(model);
+    const bau = bauOf(model), flaechen = hull(R, walls, rooms, slabRects, roofInfo);
     if (bau.fundament !== 'platte' && slabRects.length) issues.push({ text: `${FUNDAMENTE[bau.fundament]} gewählt: Mengen und 3D-Ansicht rechnen vorerst weiter mit einer Bodenplatte`, soft: true });
     const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
     q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
-    return { walls, rooms, pieces, cuts, buy, issues, q, bau, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
+    return { walls, rooms, pieces, cuts, buy, issues, q, bau, flaechen, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
 
   /* ---------- Zuschnitt vereinfachen ----------
@@ -1005,7 +1069,7 @@ td small small { font-size: inherit; }
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(),
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(),
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -1013,8 +1077,8 @@ td small small { font-size: inherit; }
     };
   }
 
-  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen */
-  function sanitize(m) {
+  /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was von den Schichten nicht übernommen wurde */
+  function sanitize(m, weg) {
     if (!m || !Array.isArray(m.segs) || !Array.isArray(m.ops)) throw new Error('Das ist keine Ständerwerk-Datei');
     const num = v => { const n = Number(v); if (!Number.isFinite(n) || Math.abs(n) > 1e6) throw new Error('Die Datei enthält ungültige Maße'); return n; };
     const base = PRESETS[m.rules && m.rules.preset] || PRESETS.de, rules = { ...base, preset: m.rules && PRESETS[m.rules.preset] ? m.rules.preset : 'de' };
@@ -1034,10 +1098,10 @@ td small small { font-size: inherit; }
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
     const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau };
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -1147,6 +1211,180 @@ td small small { font-size: inherit; }
     }
   };
   root.Laender = { NICHT, GELESEN, ARTEN, WERTE };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>
+/* Ständerwerk – Schichten von Wand und Dach: Baustoffe, U-Wert mit Holzanteil, Gewicht, Feuchte-Hinweise.
+   Reine Funktionen ohne Oberfläche. Eingang sind Modell und Flächen aus engine.js, das Modell wird nie verändert.
+   Alles hier ist eine Orientierung, kein Nachweis nach Norm.
+
+   Baustoffe: Jeder Wert steht als [Wert(e), Quelle]. Was in keiner gelesenen Quelle steht, ist null und fehlt dann sichtbar
+   im Ergebnis; es wird nie geschätzt oder still mit 0 gerechnet. */
+(function (root) {
+  'use strict';
+  const GELESEN = '31.12.2026';
+  const BNW = 'https://www.baunetzwissen.de/', DAEMM = BNW + 'daemmstoffe/fachwissen/daemmstoffe/', OHNE = 'Seite ohne Datum';
+  const QUELLEN = {
+    trd: { name: 'Region Brüssel, Transmissie Referentie Document, Tabellen 1, 2, A.12, A.13', stand: 'Fassung 2021', url: 'https://document.environnement.brussels/opac_css/elecfile/Bijlage_TRD_2021' },
+    kvh: { name: 'Technische Informationen KVH, Duobalken, Triobalken, Tabelle 5.4 (C24) und Rechenwerte', stand: '03/2016', url: 'https://www.ghz-cham.de/files/downloads/Technische-Informationen-KVH_DUO_Triobalken.pdf' },
+    ec1: { name: 'Becker/Rautenstrauch, Ingenieurholzbau nach Eurocode 5, Tabelle A3.1 (Auszug DIN EN 1991-1-1)', stand: '2012', url: 'https://application.wiley-vch.de/books/sample/3433030138_c01.pdf' },
+    rigips: { name: 'Produktdatenblatt Rigips Bauplatte RB 12,5 (ein Hersteller, Mindestwerte)', stand: '09.11.2026', url: 'https://rigips.de/documents/produktdatenblatt/produktdatenblatt-rigips-bauplatte-rb-12-5.pdf' },
+    mu: { name: 'Baunetz Wissen, µ nach DIN 4108-4:2017-03 und DIN EN ISO 10456:2010-05', stand: OHNE, url: BNW + 'bauphysik/fachwissen/feuchteschutz/stoffeigenschaften-und-wasserdampfdiffusionswiderstand-4383625' },
+    sd: { name: 'Baunetz Wissen, nachweisfreie Bauteile nach DIN 68800-2 und DIN 4108-3', stand: OHNE, url: BNW + 'holz/fachwissen/waerme--und-feuchteschutz/nachweisfreie-bauteile-8607053' },
+    steinwolle: { name: 'Baunetz Wissen, Steinwolle', stand: OHNE, url: DAEMM + 'steinwolle-5326856' },
+    glaswolle: { name: 'Baunetz Wissen, Glaswolle', stand: OHNE, url: DAEMM + 'glaswolle-8311726' },
+    zellulose: { name: 'Baunetz Wissen, Zellulose', stand: OHNE, url: DAEMM + 'zellulose-793615' },
+    holzfaser: { name: 'Baunetz Wissen, Holzfasern', stand: OHNE, url: DAEMM + 'holzfasern-152200' },
+    hanf: { name: 'Baunetz Wissen, Hanf', stand: OHNE, url: DAEMM + 'hanf-152196' },
+    ziegel: { name: 'Baunetz Wissen, Flachdachpfannen einschließlich Lattung 0,55 kN/m²', stand: OHNE, url: BNW + 'bauen-im-bestand/fachwissen/dach-deckungen/ziegel-148288' }
+  };
+
+  /* lam W/mK, rho kg/m³, mu [kleinster, größter Wert], kg kg/m² fest, sd in m fest, d Startdicke in mm.
+     Dämmstoffe: ungünstiges Ende der Spanne (größtes λ, größte Rohdichte). luft = Hinterlüftung direkt hinter dieser Schicht:
+     Sie und alles weiter außen zählt weder für den U-Wert noch für die Feuchte, wohl aber für Gewicht und Menge. */
+  const KN = 1000 / 9.81;   // kN/m³ -> kg/m³
+  const holz = { lam: [0.13, 'trd'], rho: [420, 'kvh'], mu: [[40, 40], 'kvh'] };
+  const STOFFE = {
+    gipskarton: { name: 'Gipskartonplatte', d: 12.5, lam: [0.25, 'rigips'], rho: [680, 'rigips'], mu: [[4, 10], 'rigips'] },
+    profilholz: { name: 'Profilholz', d: 20, ...holz },
+    osb: { name: 'OSB-Platte', d: 15, lam: [0.13, 'trd'], rho: [650, 'trd'], mu: [[30, 50], 'mu'] },
+    sperrholz: { name: 'Nadelsperrholz', d: 15, lam: [0.13, 'trd'], rho: [5 * KN, 'ec1'], mu: null },
+    spanplatte: { name: 'Spanplatte', d: 16, lam: [0.18, 'trd'], rho: [8 * KN, 'ec1'], mu: null },
+    dampfbremse: { name: 'Dampfbremse', folie: true, sd: 2 },   // sd ist eine Annahme ohne Quelle und wird so angezeigt
+    glaswolle: { name: 'Glaswolle', daemm: true, lam: [0.040, 'glaswolle'], rho: [40, 'glaswolle'], mu: [[1, 2], 'glaswolle'] },
+    steinwolle: { name: 'Steinwolle', daemm: true, lam: [0.045, 'steinwolle'], rho: null, mu: [[1, 2], 'steinwolle'] },
+    zellulose: { name: 'Zellulose', daemm: true, lam: [0.040, 'zellulose'], rho: [60, 'zellulose'], mu: [[1, 2], 'zellulose'] },
+    holzfasermatte: { name: 'Holzfasermatte', daemm: true, lam: [0.052, 'holzfaser'], rho: [55, 'holzfaser'], mu: [[1, 3], 'holzfaser'] },
+    hanf: { name: 'Hanfmatte', daemm: true, lam: [0.048, 'hanf'], rho: [90, 'hanf'], mu: [[1, 2], 'hanf'] },
+    holzfaserplatte: { name: 'Holzfaserplatte', d: 40, lam: [0.052, 'holzfaser'], rho: [270, 'holzfaser'], mu: [[2, 5], 'holzfaser'] },
+    zementplatte: { name: 'Zementgebundene Platte', d: 16, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    schalung: { name: 'Holzschalung', d: 24, ...holz },
+    holzluft: { name: 'Holzfassade, hinterlüftet', d: 20, luft: true, ...holz },
+    holzdirekt: { name: 'Holzfassade ohne Hinterlüftung', d: 20, ...holz },
+    zementluft: { name: 'Zementplatten, hinterlüftet', d: 12, luft: true, lam: [0.23, 'trd'], rho: [12 * KN, 'ec1'], mu: null },
+    putz: { name: 'Kalkputz auf Putzträgerplatte', d: 10, lam: [1.20, 'trd'], rho: [1600, 'trd'], mu: [[15, 35], 'mu'] },
+    ziegel: { name: 'Dachziegel mit Lattung', flach: true, luft: true, kg: [0.55 * KN, 'ziegel'] },
+    blech: { name: 'Blechdach, hinterlüftet', flach: true, luft: true, kg: null },
+    bitumen: { name: 'Bitumenbahn ohne Hinterlüftung', d: 5, lam: null, rho: null, mu: [[20000, 20000], 'mu'] }
+  };
+  const PLATTEN = ['osb', 'sperrholz', 'spanplatte'], DAEMMUNG = ['glaswolle', 'steinwolle', 'zellulose', 'holzfasermatte', 'hanf'];
+  const WAHL = {   // Platz -> wählbare Stoffe, dazu immer „ohne“
+    innen: ['gipskarton', 'profilholz'], platteInnen: PLATTEN, folie: ['dampfbremse'], gefach: DAEMMUNG,
+    platteAussen: ['osb', 'holzfaserplatte', 'schalung', 'sperrholz', 'zementplatte'], fassade: ['holzluft', 'zementluft', 'holzdirekt', 'putz'], deckung: ['ziegel', 'blech', 'bitumen']
+  };
+  const PLATZ = { innen: 'Raumseite', platteInnen: 'Platte innen', folie: 'Dampfbremse', gefach: 'Gefach', platteAussen: 'Platte außen', fassade: 'Fassade', deckung: 'Eindeckung' };
+  const TEIL = { wand: 'Außenwand', dach: 'Dach' };
+
+  /* ---------- Startwerte ----------
+     Unbeheizt gedachte Gebäude bleiben ungedämmt. Ohne Gebäudeart gilt der gedämmte Aufbau. */
+  const KALT = ['garten', 'garage', 'stall'];
+  function start(art, roofType) {
+    const kalt = KALT.includes(art), flach = roofType === 'flach', o = 'ohne';
+    const drin = kalt ? { innen: o, platteInnen: o, folie: o, gefach: o } : { innen: 'gipskarton', platteInnen: o, folie: 'dampfbremse', gefach: 'glaswolle' };
+    return {
+      wand: { ...drin, platteInnen: kalt ? o : 'osb', platteAussen: kalt ? 'osb' : 'holzfaserplatte', fassade: 'holzluft' },
+      dach: { ...drin, platteAussen: kalt || flach ? 'schalung' : 'holzfaserplatte', deckung: flach ? 'bitumen' : 'ziegel' }
+    };
+  }
+
+  /* Welche eigenen Werte zu einem Stoff passen. Dämmung im Gefach hat keine eigene Dicke, deshalb Rohdichte statt kg/m² */
+  const felder = m => m.folie ? ['sd'] : m.flach ? ['kg'] : m.daemm ? ['lam', 'rho'] : ['d', 'lam', ...(m.rho ? [] : ['kg'])];
+
+  /* Wirksame Schichten von innen nach außen: eigene Wahl, sonst Startwert */
+  function schichten(model, teil) {
+    const R = model.rules, own = (model.aufbau && model.aufbau[teil]) || {}, s0 = start(model.bau ? model.bau.art : '', R.roofType)[teil];
+    return Object.keys(s0).map(platz => {
+      const w = own[platz], ok = w && (w.stoff === 'ohne' || WAHL[platz].includes(w.stoff)), stoff = ok ? w.stoff : s0[platz], m = STOFFE[stoff], v = {};
+      const e = { platz, stoff, eigen: !!ok, start: s0[platz], fremd: w && !ok ? w.stoff : '', stumm: [] }; if (!m) return e;
+      if (ok) for (const k of Object.keys(w)) if (felder(m).includes(k)) v[k] = w[k]; else if (k !== 'stoff') e.stumm.push(k);
+      const val = p => p ? p[0] : null;
+      Object.assign(e, { m, d: m.daemm ? (teil === 'wand' ? R.extDepth : R.rafterH) : m.folie || m.flach ? null : v.d || m.d, lam: v.lam || val(m.lam), mu: val(m.mu), rho: v.rho || val(m.rho) });
+      if (m.folie) { e.angenommen = v.sd === undefined; e.sd = e.angenommen ? m.sd : v.sd; e.mass = 0; }
+      if (v.kg !== undefined) { e.mass = v.kg; e.kgEigen = true; } else if (m.flach) e.mass = val(m.kg); else if (!m.folie) e.mass = e.rho === null ? null : e.rho * e.d / 1000;
+      return e;
+    });
+  }
+
+  /* ---------- U-Wert ----------
+     Verfahren mit oberem und unterem Grenzwert (EN ISO 6946). abschnitte: [{ f: Flächenanteil, R: [Widerstand je Schicht] }] */
+  function uWert(abschnitte, rsi, rse) {
+    const sum = a => a.reduce((x, y) => x + y, 0), n = abschnitte[0].R.length;
+    const oben = 1 / sum(abschnitte.map(a => a.f / (rsi + sum(a.R) + rse)));
+    let unten = rsi + rse; for (let j = 0; j < n; j++) unten += abschnitte.some(a => a.f && !a.R[j]) ? 0 : 1 / sum(abschnitte.map(a => a.f ? a.f / a.R[j] : 0));
+    const RT = (oben + unten) / 2; return { oben, unten, RT, U: 1 / RT, rc: RT - rsi - rse, gueltig: oben / unten <= 1.5 };
+  }
+
+  /* ---------- Feuchte ----------
+     Innen zählt der kleine µ-Wert, außen der große (ungünstige Annahme). Grenzen aus der Tabelle der nachweisfreien Bauteile.
+     Deren erste Zeile (außen bis 0,1 m) ist in der Quelle unklar gedruckt, deshalb gilt hier bis 0,3 m durchgehend innen mindestens 2,0 m.
+     Über 0,3 m verlangt die Quelle Vorfertigung oder geprüfte Luftdichtheit, deshalb steht dort immer „Nachweis nötig“. */
+  const SD = { aussen: 0.3, innen: 2 };
+  function feuchte(innen, aussen) {
+    const sd = (list, k) => list.reduce((a, e) => a + (e.sd !== undefined ? e.sd : e.mu[k] * e.d / 1000), 0), known = list => list.filter(e => e.sd !== undefined || e.mu), miss = [...innen, ...aussen].filter(e => e.sd === undefined && !e.mu).map(e => e.m.name);
+    const i = sd(known(innen), 0), a = sd(known(aussen), 1), out = { innen: i, aussen: a, fehlt: miss }, eps = 1e-9;
+    if (a > SD.aussen + eps) out.stufe = 'nachweis'; else if (aussen.some(e => miss.includes(e.m.name))) out.stufe = 'offen';
+    else if (i >= SD.innen - eps) out.stufe = 'passt'; else out.stufe = innen.some(e => miss.includes(e.m.name)) ? 'offen' : 'innen';
+    return out;
+  }
+
+  /* ---------- Alles für ein Bauteil ---------- */
+  function rechne(model, D, teil) {
+    const F = D.flaechen[teil]; if (!F || !(F.gefach > 0)) return { teil, leer: teil === 'dach' ? 'Es gibt keine Dachfläche: kein Dach gewählt oder der Grundriss ist nicht rechteckig.' : 'Es gibt noch keine Außenwand um einen Raum.' };
+    const R = model.rules, dach = teil === 'dach', list = schichten(model, teil), da = list.filter(e => e.m), at = p => list.find(e => e.platz === p), i0 = list.findIndex(e => e.platz === 'gefach');
+    const tief = dach ? R.rafterH : R.extDepth; if (!(tief > 0 && F.holz > 0 && F.innen > 0)) return { teil, leer: `Nicht berechenbar: ${dach ? 'Sparrenhöhe' : 'Wandtiefe'}, Holzbreite oder Innenmaße ergeben keine Fläche. Prüf die Regeln.` };
+    const f = Math.min(1, F.holz / (dach ? F.deck : F.gefach)), aussenF = dach ? F.deck : F.aussen, hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
+    for (const e of list) if (e.fremd) sag(`${PLATZ[e.platz]}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gerechnet wird mit dem Startwert`, 'warn'); else if (e.stumm.length) sag(`${PLATZ[e.platz]}: Angaben aus der Datei, die nicht zu ${e.m ? e.m.name : 'dieser Schicht'} passen, zählen nicht (${e.stumm.join(', ')})`, 'warn');
+
+    // Flächen und Gewicht
+    for (const e of da) {
+      const i = list.indexOf(e); e.flaeche = i < i0 ? F.innen : i > i0 ? aussenF : F.gefach * (1 - f);
+      if (e.mass === null) fehlt.push(e.m.name); else e.kg = e.mass * e.flaeche;
+    }
+    const hoelzer = dach ? D.pieces.filter(p => p.wall === 'Dach') : D.walls.filter(w => w.cls === 'ext').flatMap(w => w.pieces), kgHolz = hoelzer.reduce((a, p) => a + p.sec[0] * p.sec[1] * p.len / 1e9, 0) * holz.rho[0];
+    const gewicht = { holz: kgHolz, schichten: da.reduce((a, e) => a + (e.kg || 0), 0), fehlt }; gewicht.summe = gewicht.holz + gewicht.schichten;
+
+    // Schichten, die für Wärme und Feuchte zählen: alles innerhalb der Hinterlüftung
+    const innen = da.filter(e => list.indexOf(e) < i0), rest = da.filter(e => list.indexOf(e) > i0), l = rest.findIndex(e => e.m.luft), aussen = l < 0 ? rest : rest.slice(0, l);
+    const g = at('gefach'), rsi = dach ? 0.10 : 0.13, rse = l < 0 ? 0.04 : rsi, RL = e => e.d / 1000 / e.lam;
+    const ohneLam = [...innen, ...aussen, ...(g.m ? [g] : [])].filter(e => !e.m.folie && !e.lam), zaehlt = e => !e.m.folie && e.lam, fest = [...innen, ...aussen].filter(zaehlt).map(RL);
+    let gefach = null;   // [Holz, Feld]; ein Gefach ohne Innenbekleidung ist offen und zählt nicht
+    if (g.m) gefach = [tief / 1000 / holz.lam[0], RL(g)]; else if (innen.some(e => !e.m.folie) && aussen.length) {
+      gefach = [tief / 1000 / holz.lam[0], dach ? 0.16 : 0.18]; sag(`Das leere Gefach ist als ruhende Luftschicht mit ${gefach[1].toLocaleString('de-DE')} m²K/W gerechnet`);
+    }
+    const u = uWert(gefach ? [{ f, R: [...fest, gefach[0]] }, { f: 1 - f, R: [...fest, gefach[1]] }] : [{ f: 1, R: fest }], rsi, rse);
+    if (!u.gueltig) sag('Holz und Gefach unterscheiden sich hier so stark, dass das vereinfachte Verfahren nicht mehr gilt. Der U-Wert ist nur ein Anhalt', 'warn');
+    if (ohneLam.length) sag(`Ohne λ und deshalb im U-Wert weggelassen: ${ohneLam.map(e => e.m.name).join(', ')}`);
+    if (fehlt.length) sag(`Ohne Gewicht: ${fehlt.join(', ')}. Die Summe ist deshalb zu klein`, 'warn');
+
+    // Hinweise zu Feuchte und Wetterschutz
+    let fe = null; const z = v => (Math.round(v * 100) / 100).toLocaleString('de-DE');
+    if (g.m) {
+      fe = feuchte(innen, aussen); const werte = `sd innen ${z(fe.innen)} m, außen ${z(fe.aussen)} m`;
+      if (fe.stufe === 'passt') sag(`Feuchte: ${werte}. Das liegt im Bereich, der nach der gelesenen Tabelle ohne Rechnung auskommt. Voraussetzung sind trockenes Holz und eine luftdichte Raumseite`, 'gut');
+      if (at('folie').m && at('folie').angenommen) sag(`Für die Dampfbremse sind ${z(at('folie').sd)} m nur angenommen. Trag den sd-Wert deines Produkts ein, davon hängt das Ergebnis ab`, 'warn');
+      if (fe.stufe === 'innen') sag(`Feuchte: ${werte}. Innen sollten es mindestens ${z(SD.innen)} m sein, sonst kann Tauwasser im Gefach entstehen. Dampfbremse einplanen`, 'warn');
+      if (fe.stufe === 'nachweis') sag(`Feuchte: ${werte}. Außen über ${z(SD.aussen)} m braucht der Aufbau einen rechnerischen Nachweis durch eine Fachperson`, 'warn');
+      if (fe.stufe === 'offen') sag(`Feuchte: nicht zu beurteilen, für ${[...new Set(fe.fehlt)].join(', ')} ist kein µ-Wert hinterlegt`, 'warn');
+      if (!at('platteAussen').m && (l === 0 || !rest.length)) sag('Außen fehlt eine winddichte Schicht vor der Dämmung', 'warn');
+    } else sag('Feuchte nicht beurteilt: Die hinterlegte Regel gilt nur für gedämmte Gefache');
+    if (dach && R.roofType === 'flach' && l < 0 && (g.m || [...innen, ...aussen].some(e => e.lam && e.lam < 0.1))) sag('Gedämmtes Flachdach ohne Hinterlüftung: Diese Bauart ist besonders empfindlich gegen Feuchte', 'warn');
+    if (!dach && !at('fassade').m) sag(at('platteAussen').m ? `${at('platteAussen').m.name} ohne Fassade ist dem Wetter ausgesetzt` : 'Die Wand hat außen keine Bekleidung', 'warn');
+    if (!dach && at('fassade').stoff === 'putz' && at('platteAussen').stoff !== 'holzfaserplatte') sag('Putz braucht eine Putzträgerplatte, zum Beispiel aus Holzfaser', 'warn');
+    if (dach && !at('deckung').m) sag('Das Dach hat keine Eindeckung', 'warn');
+    if (dach && R.roofType === 'flach' && at('deckung').stoff === 'ziegel') sag('Dachziegel passen nicht auf ein Flachdach', 'warn');
+    if (dach && at('deckung').stoff === 'bitumen' && !at('platteAussen').m) sag('Die Bitumenbahn braucht eine Schalung oder Platte darunter', 'warn');
+    if (dach && F.giebel > 0) sag(`Wandflächen über dem Rähm (Giebel${R.roofType === 'pult' ? ' und hohe Seite' : ''}, rund ${z(F.giebel)} m²) sind nirgends enthalten`);
+    if (!dach && F.frei > 0.001) sag(`${z(F.frei)} m Außenwand grenzen an keinen Raum, ihre Schichten sind nicht enthalten`, 'warn');
+    return { teil, liste: list, f, ...u, rsi, rse, feuchte: fe, gewicht, flaechen: F, hinweise };
+  }
+
+  /* Vergleich mit den Länderwerten: jede Zeile gilt nur für ihren Fall, ob er zutrifft, entscheidet der Nutzer.
+     Rc (Niederlande) zählt ohne Übergangswiderstände und umgekehrt: größer ist besser. */
+  function vergleich(erg, zeilen) {
+    return zeilen.map(e => { const soll = e[erg.teil], ist = e.art === 'rc' ? erg.rc : erg.U; return { zeile: e, soll, ist, ok: soll === null ? null : e.art === 'rc' ? ist >= soll : ist <= soll }; });
+  }
+
+  root.Aufbau = { GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, felder, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
@@ -1307,7 +1545,7 @@ td small small { font-size: inherit; }
   const RED = '#c8321a', INK = '#1d2126';
 
   let model, D, view = 'plan', tool = 'sel', sel = null, wallKey = null, picked = null, snap = 100;
-  let undo = [], redo = [], report = null, cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
+  let undo = [], redo = [], report = null, weg = [], cam = null, draft = null, mouse = null, drag = null, meas = null, ghost = null, hintT = 0;
   const DRAWN = ['plan', 'drei'];   // nur hier gibt es Werkzeuge und Tastenkürzel zum Zeichnen
   const defs = { window: { w: 1200, h: 1200, sill: 900 }, door: { w: 900, h: 2100, sill: 0, hinge: 0, side: 0 } };
 
@@ -1619,14 +1857,55 @@ td small small { font-size: inherit; }
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${schichtHTML('wand')}${schichtHTML('dach')}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
+  /* Schichten eines Bauteils: Auswahl je Platz, Ergebnis, Hinweise und Vergleich mit den Werten des Landes */
+  function schichtHTML(teil) {
+    const A = Aufbau, r = A.rechne(model, D, teil), titel = `<h3>${A.TEIL[teil]}: Schichten von innen nach außen</h3>`;
+    if (r.leer) return titel + `<p>${r.leer}</p>`;
+    const box = (e, k, v, label) => `<input class="n" inputmode="decimal" data-s="${teil}.${e.platz}" data-k="${k}" id="s-${teil}-${e.platz}-${k}" aria-label="${A.TEIL[teil]}, ${A.PLATZ[e.platz]}, ${label}" value="${v === null ? '' : String(Math.round(v * 1000) / 1000).replace('.', ',')}">`;
+    const name = s => s === 'ohne' ? 'ohne' : A.STOFFE[s].name;
+    const rows = r.liste.map(e => {
+      const wahl = `<select data-s="${teil}.${e.platz}" data-k="stoff" id="s-${teil}-${e.platz}-stoff" aria-label="${A.PLATZ[e.platz]}, Baustoff"><option value="">Startwert: ${name(e.start)}</option>${['ohne', ...A.WAHL[e.platz]].map(s => `<option value="${s}" ${e.eigen && s === e.stoff ? 'selected' : ''}>${name(s)}</option>`).join('')}</select>`;
+      if (!e.m) return [A.PLATZ[e.platz], wahl, '', '', '', ''];
+      const hat = k => A.felder(e.m).includes(k), kenn = [hat('sd') ? `sd ${box(e, 'sd', e.sd, 'sd-Wert in m')} m` : '', hat('lam') ? `λ ${box(e, 'lam', e.lam, 'Wärmeleitfähigkeit in W/mK')}` : '',
+        hat('kg') ? `${box(e, 'kg', e.mass, 'Gewicht in kg/m²')} kg/m²` : '', hat('rho') && !e.m.rho ? `${box(e, 'rho', e.rho, 'Rohdichte in kg/m³')} kg/m³` : ''].filter(Boolean).map(x => `<span class="k">${x}</span>`).join('');
+      return [A.PLATZ[e.platz], wahl, e.d === null ? '' : e.m.daemm ? mm(e.d) : box(e, 'd', e.d, 'Dicke in mm'), kenn, num(e.flaeche, 1) + '\u00a0m²', e.m.folie ? '' : e.mass === null ? '<span class="none">fehlt</span>' : num(e.kg) + '\u00a0kg'];
+    });
+    const land = model.bau.land && Laender.WERTE[model.bau.land], ref = v => v === null ? 'keine Anforderung' : num(v, 2);
+    const vgl = !land ? '<p class="note">Wähle oben ein Land, dann steht hier der Vergleich mit dessen Werten.</p>' : land.u === Laender.NICHT ? `<p>Vergleich mit ${E.LAENDER[model.bau.land]}: <span class="none">${Laender.NICHT}</span></p>`
+      : table([`Vergleich mit ${E.LAENDER[model.bau.land]}, falls das zutrifft`, '>Vorgabe', '>Dein Aufbau', 'Ergebnis'], A.vergleich(r, land.u).map(v => {
+        const rc = v.zeile.art === 'rc', eh = rc ? ' m²K/W' : ' W/m²K', text = v.ok === null ? 'keine Anforderung' : v.zeile.art === 'ref' ? (v.ok ? 'mindestens so gut wie der Vergleichswert' : 'schlechter als der Vergleichswert, das ist kein Ausschluss') : v.ok ? 'erfüllt' : 'nicht erfüllt';
+        return [esc(v.zeile.fuer), v.soll === null ? '' : (rc ? 'Rc mindestens ' : v.zeile.art === 'ref' ? 'U Vergleich ' : 'U höchstens ') + ref(v.soll) + eh, (rc ? 'Rc ' : 'U ') + num(v.ist, v.soll !== null && !v.ok && num(v.ist, 2) === num(v.soll, 2) ? 4 : 2) + eh, text];
+      }));
+    return titel + table(['Schicht', 'Baustoff', '>Dicke mm', 'Kennwert', '>Fläche', '>Gewicht'], rows)
+      + `<div class="figs"><div><b>${num(r.U, 2)}</b>U-Wert, W/m²K</div><div><b>${num(r.f * 100)} %</b>Holzanteil im Gefach</div><div><b>${r.gewicht.fehlt.length ? 'über ' : ''}${num(r.gewicht.summe)} kg</b>Gewicht, davon ${num(r.gewicht.holz)} kg Holz</div></div>`
+      + r.hinweise.map(h => `<div class="issue${h.stufe === 'warn' ? '' : ' soft'}">${esc(h.text)}.</div>`).join('') + vgl;
+  }
+  function stoffHTML() {   // Quellen aller Baustoffe, damit jeder Wert nachlesbar ist
+    const A = Aufbau, q = p => { const s = A.QUELLEN[p[1]]; return `<small><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>, ${esc(s.stand)}</small>`; }, none = '<span class="none">nicht hinterlegt</span>';
+    const cell = (p, f) => p === undefined ? '' : p === null ? none : f(p[0]) + q(p);
+    return `<p class="note"><b>Orientierung, kein Nachweis.</b> Der U-Wert folgt dem vereinfachten Verfahren mit oberem und unterem Grenzwert, der Holzanteil kommt aus den geplanten Hölzern. Nicht enthalten sind Fenster und Türen, Wärmebrücken an Ecken und Anschlüssen, Befestigungsmittel, die Lattung hinter Fassaden, das Gewicht der Dampfbremse, Schnee und Nutzlasten. Bei Dämmstoffen steht das ungünstige Ende der Spanne, der sd-Wert der Dampfbremse ist eine Annahme ohne Quelle: Trag die Werte aus dem Datenblatt deines Produkts ein. Die Dicke der Dämmung folgt aus Wandtiefe und Sparrenhöhe.</p>
+    <details><summary>Baustoffwerte und Quellen, gelesen am ${A.GELESEN}</summary>${table(['Baustoff', 'λ in W/mK', 'Gewicht', 'µ (feucht / trocken oder Spanne)'], Object.values(A.STOFFE).map(m => m.folie ? [esc(m.name), '', 'nicht gerechnet', `sd ${mm(m.sd)} m<small>Annahme ohne Quelle</small>`] : [esc(m.name), m.flach ? '' : cell(m.lam, v => num(v, 3)), m.flach ? cell(m.kg, v => num(v) + ' kg/m²') : cell(m.rho, v => num(v) + ' kg/m³'), m.flach ? '' : cell(m.mu, v => v[0] === v[1] ? num(v[0]) : v.map(x => num(x)).join(' / '))]))}
+    <p>Grenzen für die Feuchte-Hinweise: ${q(['', 'sd'])}</p></details>`;
+  }
+  $('v-bau').addEventListener('change', e => {   // Schichten: gespeichert wird nur, was hier eingegeben ist
+    const { s, k } = e.target.dataset; if (!s) return; const [teil, platz] = s.split('.'), id = e.target.id, all = { ...model.aufbau[teil] }, eff = Aufbau.schichten(model, teil).find(q => q.platz === platz);
+    if (k === 'stoff') { if (e.target.value) all[platz] = { stoff: e.target.value }; else delete all[platz]; }
+    else {
+      const n = { ...(eff.eigen ? all[platz] : {}), stoff: eff.stoff }, l = E.SCHICHT[k];   // ein eigener Wert hält auch den Baustoff fest
+      if (e.target.value.trim() === '') delete n[k]; else { const t = e.target.value.trim(), v = k === 'd' || t.includes(',') ? parse(t) : Number(t);   // bei Kennwerten ist ein Punkt immer das Komma, nie ein Tausenderpunkt
+        if (!Number.isFinite(v) || v < l[0] || v > l[1]) { flash(`Erlaubt sind ${String(l[0]).replace('.', ',')} bis ${mm(l[1])}`); drawBau(); return $(id).focus(); } n[k] = v; }
+      all[platz] = n;
+    }
+    set({ ...model, aufbau: { ...model.aufbau, [teil]: all } }); const f = $(id); if (f) f.focus();
+  });
   function landHTML(land) {   // Werte des Landes, jeder mit Quelle und Stand; fehlende stehen sichtbar als „nicht hinterlegt“
     const L = Laender, w = L.WERTE[land], none = `<span class="none">${L.NICHT}</span>`;
     const src = e => `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.quelle)}</a><small>${esc(e.stand)}</small>`, what = e => esc(e.fuer) + (e.hinweis ? `<small>${esc(e.hinweis)}</small>` : '');
     const u = v => v === null ? 'keine Anforderung' : num(v, 2), m = v => num(v / 1000, v % 100 ? 2 : 1) + ' m', list = a => a.map(mm).join(', ');
     const more = (name, v, text) => v === L.NICHT ? [[name, none, '']] : v.map(e => [name, text(e) + `<small>${what(e)}</small>`, src(e)]);
-    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. In die Berechnung gehen diese Werte noch nicht ein. Quellen gelesen am ${L.GELESEN}.</p>
+    return `<h3>Werte für ${E.LAENDER[land]}</h3><p class="note">Nur zur Orientierung und meist nur für beheizte Gebäude. Verbindlich sind die geltenden Vorschriften, frag Bauamt oder Energieberatung. Den Vergleich mit deinem Aufbau findest du oben bei Außenwand und Dach. Frosttiefe, Holz- und Plattenmaße gehen noch nicht in die Berechnung ein. Quellen gelesen am ${L.GELESEN}.</p>
     <h3>Wärmeschutz</h3>${w.u === L.NICHT ? `<p>${none}</p>` : table(['Gilt für', '>Außenwand', '>Dach', '>Boden auf Erdreich', '>Boden über Außenluft', 'Bedeutung', 'Quelle und Stand'], w.u.map(e => [what(e), u(e.wand), u(e.dach), u(e.boden), u(e.luft), `${L.ARTEN[e.art].name}<small>${L.ARTEN[e.art].einheit}</small>`, src(e)])) + (w.offen ? `<p>${none} für: ${esc(w.offen)}.</p>` : '')}
     <h3>Frosttiefe, Holz und Platten</h3>${table(['Thema', 'Angabe', 'Quelle und Stand'], [
       ...more('Frostfreie Gründung', w.frost, e => e.von === e.bis ? m(e.von) : `${m(e.von)} bis ${m(e.bis)}`),
@@ -1729,7 +2008,7 @@ td small small { font-size: inherit; }
     $('panel').innerHTML = s;
   }
   const LIM = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };
-  const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
+  const parse = s => { s = s.trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return s === '' ? NaN : Number(s); };
   $('panel').addEventListener('change', e => {
     const el = e.target; if (el.id === 'preset') return set({ ...model, rules: { ...E.PRESETS[el.value], preset: el.value, price: model.rules.price, cut: model.rules.cut, roofType: model.rules.roofType, ridgeDir: model.rules.ridgeDir, eave: model.rules.eave, pitch: model.rules.pitch } });
     if (el.id === 'goal') { goal = +el.value; return; }
@@ -1799,10 +2078,10 @@ td small small { font-size: inherit; }
   $('status').addEventListener('change', e => { if (e.target.id === 'snap') snap = +e.target.value; });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('name').addEventListener('change', e => set({ ...model, name: e.target.value.trim() || 'Ohne Namen' }));
-  $('new').onclick = () => { sel = picked = null; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
+  $('new').onclick = () => { sel = picked = null; weg = []; View3D.reframe(); set(E.blank(model.rules)); setView('plan'); fit(); setTool('room'); };
   $('save').onclick = () => download(fname('.json'), JSON.stringify(model, null, 1), 'application/json');
   $('open').onclick = () => $('file').click();
-  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const m = E.sanitize(JSON.parse(await f.text())); sel = picked = null; View3D.reframe(); set(m); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
+  $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const w = [], m = E.sanitize(JSON.parse(await f.text()), w); weg = w; sel = picked = null; View3D.reframe(); set(m); if (w.length) flash('Einige Angaben zu Schichten wurden nicht übernommen, siehe Reiter „Gebäude“'); if (view === 'plan') { fit(); drawPlan(); } } catch (err) { flash(err instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON' : err.message); } });
   $('print').onclick = () => window.print();
   addEventListener('beforeprint', buildPrint);
   addEventListener('keydown', e => {
@@ -1825,7 +2104,7 @@ td small small { font-size: inherit; }
   let seen = false; try { seen = !!localStorage.getItem(SEEN); } catch (e) { /* Hinweis zeigen */ }
   if (!seen) dlg.showModal();
 
-  let saved = null; try { saved = E.sanitize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { /* erster Start */ }
+  let saved = null; try { const w = []; saved = E.sanitize(JSON.parse(localStorage.getItem(KEY)), w); weg = w; } catch (e) { /* erster Start */ }
   model = saved || E.example(); D = E.derive(model); draw();
 })();
 </script>
