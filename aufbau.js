@@ -319,7 +319,7 @@
       for (const p of plaetze) {
         const e = list.find(x => x.platz === p); if (!e.m || !e.m.platte) continue; bel = bel || belegen(f, W, H); const key = e.stoff + '|' + e.d, name = plaetze.length > 1 ? `${ort}, ${platzName(teil, p)}` : ort;
         if (!gruppen.has(key)) gruppen.set(key, { stoff: e.stoff, name: e.m.name, d: e.d, teile: [], orte: new Map(), frei: 0 }); const g = gruppen.get(key), o = g.orte.get(name) || { name, netto: 0, n: 0, flaechen: [] };
-        const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); g.frei += bel.frei;
+        const teile = bel.teile.map(t => ({ ...t })); g.orte.set(name, o); o.flaechen.push({ f, teile, platz: p }); o.n += teile.length; o.netto += teile.reduce((a, t) => a + t.A, 0) / 1e6; g.teile.push(...teile); g.frei += bel.frei;
       }
     }
     const list = [...gruppen.values()].map((g, i) => {
@@ -335,5 +335,35 @@
     return { gruppen: list, hinweise, W, H };
   }
 
-  root.Aufbau = { seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
+  /* Wandplatten als Quader für die 3D-Ansicht, jede Schicht vor der vorigen */
+  function tafeln(model, plan) {
+    const list = schichten(model, 'wand'), i0 = list.findIndex(e => e.platz === 'gefach'), out = [];
+    for (const g of plan.gruppen) for (const o of g.orte) for (const { f, teile, platz } of o.flaechen) {
+      if (!f.lage) continue; const l = f.lage, i = list.findIndex(e => e.platz === platz), davor = f.teil === 'innenwand' ? 0 : list.slice(Math.min(i, i0) + 1, Math.max(i, i0)).reduce((a, e) => a + (e.d || 0), 0);
+      const q = [l.c + l.n * davor, l.c + l.n * (davor + g.d)].sort((a, b) => a - b);
+      for (const t of teile) for (const r of t.rects) { const s = (l.flip ? [l.s1 - r[2], l.s1 - r[0]] : [l.s0 + r[0], l.s0 + r[2]]); out.push({ stoff: g.stoff, box: l.o === 'h' ? [s[0], q[0], r[1], s[1], q[1], r[3]] : [q[0], s[0], r[1], q[1], s[1], r[3]] }); }
+    }
+    return out;
+  }
+  /* Einkauf: Platten aus dem Plattenplan, alle anderen Schichten nach Fläche mit Zuschlag, Holz nach gekauften Stangen.
+     Preise sind immer eigene Eingaben; ein Posten ohne Preis zählt nicht zur Summe und wird genannt. */
+  function bedarf(model, D, zeilen, plan = plattenplan(model, D)) {
+    const R = model.rules, preise = model.preise || {}, mm = v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }), posten = [], nach = new Map();
+    if (D.buy.vol > 0) posten.push({ key: 'holz', name: 'Bauholz, ganze Stangen', orte: [], netto: null, menge: D.buy.vol, einheit: 'm³' });
+    for (const g of plan.gruppen) posten.push({ key: g.stoff + '-' + g.d, zeichen: g.zeichen, name: `${g.name}, ${mm(g.d)} mm`, d: g.d, orte: g.orte.map(o => ({ name: o.name, netto: o.netto })), netto: g.netto, menge: g.brutto, stueck: g.stueck, einheit: 'm²' });
+    const dazu = (e, ort, A) => {
+      if (!(A > 0)) return; const key = e.stoff + (e.d ? '-' + e.d : ''); if (!nach.has(key)) { const p = { key, name: e.m.name + (e.d ? `, ${mm(e.d)} mm` : ''), d: e.d, orte: [], netto: 0, menge: 0, einheit: 'm²' }; nach.set(key, p); posten.push(p); }
+      const p = nach.get(key); p.orte.push({ name: ort, netto: A }); p.netto += A; p.menge = p.netto * (1 + R.sheetWaste / 100);
+    };
+    for (const teil of ['wand', 'dach', 'decke', 'boden', 'platte']) {
+      const r = rechne(model, D, teil); if (r.leer !== undefined) continue;
+      for (const e of r.liste) if (e.m && !e.m.platte) { dazu(e, `${TEIL[teil]}, ${platzName(teil, e.platz)}`, e.flaeche); if (teil === 'wand' && e.platz === 'innen') dazu(e, ORTE.innenwand[2], D.flaechen.wand.innenwand); }
+    }
+    const g = gruendung(model, D, zeilen), n = D.fundament.fuesse.length, je = (z, wort) => `${z} ${wort}${z === 1 ? '' : 'e'}`, raum = (key, name, menge, orte = []) => { if (menge > 1e-9) posten.push({ key, name, orte, netto: null, menge, einheit: 'm³' }); };
+    raum('beton', 'Beton', g.beton, [...(g.platte > 1e-9 ? [{ name: `Bodenplatte, ${mm(R.slab)} mm`, netto: g.platte }] : []), ...(g.gruendung > 1e-9 ? [{ name: (g.art === 'punkt' ? je(n, 'Punktfundament') : 'Streifenfundament' + (n ? ' und ' + je(n, 'Einzelfundament') : '')) + `, ${mm(g.masse.tiefe)} mm tief`, netto: g.gruendung }] : [])]);
+    raum('kies', 'Kies', g.kies); raum('aushub', 'Aushub, festes Volumen', g.aushub);
+    for (const p of posten) { const v = p.key === 'holz' ? (R.price > 0 ? R.price : null) : Object.prototype.hasOwnProperty.call(preise, p.key) ? preise[p.key] : null; p.preis = v; p.kosten = v === null ? null : v * p.menge; }
+    return { posten, summe: posten.reduce((a, p) => a + (p.kosten || 0), 0), ohne: posten.filter(p => p.preis === null).map(p => p.name) };
+  }
+  root.Aufbau = { tafeln, bedarf, seiten, teileIn, belegen, zuschneiden, plattenplan, ORTE, GELESEN, QUELLEN, STOFFE, WAHL, PLATZ, TEIL, SD, RICHTUNG, wahl, pflicht, platzName, flaechen, TIEFE0, felder, tiefe, inhalt, gruendung, start, schichten, uWert, feuchte, rechne, vergleich };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

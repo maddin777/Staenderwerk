@@ -124,7 +124,7 @@ summary { cursor: pointer; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
   #views { margin: 0; order: 5; width: 100%; } #views button { flex: 1 1 auto; padding-inline: 4px; font-size: 14px; }
   .scroll { padding: 14px 16px 50px; } #tools button { width: 54px; font-size: 13px; }
-  .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; }
+  .saw { grid-template-columns: 1fr; } #count b { font-size: 34px; } #d3bar { left: 80px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
 }
 
 @media print {
@@ -141,7 +141,10 @@ summary { cursor: pointer; }
   #printout .x { overflow: visible; }
   #printout .page > svg + .x table { width: auto; min-width: 60%; }
   .saw { grid-template-columns: 38mm minmax(0, 1fr) 22mm; font-size: 9pt; gap: 3px 10px; } .bar { height: 19px; min-width: 0; } .bar i { line-height: 17px; font-size: 8pt; }
-  h3 { break-after: avoid; }
+  h3, h4, .vor { break-after: avoid; }
+  figure { break-inside: avoid; }
+  #printout .tafeln { grid-template-columns: repeat(3, 1fr); } #printout .tafeln.klein { grid-template-columns: repeat(5, 1fr); } #printout .tafeln svg { max-height: 62mm; }
+  #printout .teile { columns: 2; column-gap: 10mm; } #printout .grund .elev { max-height: 98mm; }
   tr, .saw > * { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -2,8 +2,10 @@
    three.js wird erst beim ersten Öffnen aus dem Netz geladen. */
 (function () {
   'use strict';
-  let T, scene, cam, ctl, ren, sun, box, host, cb, mesh, items = [], hit = [], extra, anim = null, ready = null, framed = false, queued = false, data, dead = false;
+  let T, scene, cam, ctl, ren, sun, box, host, cb, mesh, tafel = null, items = [], hit = [], extra, anim = null, ready = null, framed = false, queued = false, data, dead = false;
   const M = 0.001, COL = { Sturz: 0xcf9550, Schwelle: 0xc99a62, Rähm: 0xdcae74, Querriegel: 0xe9c48f, Sparren: 0xd9a868, Firstbohle: 0xc68c48, Gratsparren: 0xc68c48, Schifter: 0xe0b47a, Dachbalken: 0xd9a868, Pfette: 0xc68c48, Unterzug: 0xc68c48, Pfosten: 0xb98246, Mittelpfette: 0xc68c48, Kehlbalken: 0xe2b77d, Randbalken: 0xb98246, Bodenträger: 0xb98246, Bodenbalken: 0xc99a62, Auflagerholz: 0xb98246, Deckenbalken: 0xdcae74 };
+
+  const PLATTE = { gipskarton: 0xe8e6e0, osb: 0xd0a76a, sperrholz: 0xd9b987, spanplatte: 0xc9b08a, holzfaserplatte: 0xb58f5f, zementplatte: 0xb9b9b4, zementluft: 0xb9b9b4 };
 
   const render = () => { if (queued || !ren) return; queued = true; requestAnimationFrame(() => { queued = false; step(); }); };
   function step() {
@@ -50,6 +52,7 @@
   function update(d, opt) {
     if (!ren || dead) return;
     data = d; anim = null;
+    if (tafel) { scene.remove(tafel); tafel.material.dispose(); tafel.dispose(); tafel = null; }
     if (mesh) { scene.remove(mesh); mesh.material.dispose(); mesh.dispose(); }
     for (const c of [...extra.children]) { extra.remove(c); if (c.geometry !== box) c.geometry.dispose(); c.material.dispose(); }
     hit = [];
@@ -62,10 +65,14 @@
       c.setHex(p.own && p.own === opt.sel ? 0xc8321a : COL[p.role] || 0xe3b57c); const v = ((i * 7919) % 17 - 8) / 150; c.offsetHSL(0, 0, v); mesh.setColorAt(i, c);
     });
     scene.add(mesh);
+    if (opt.tafeln && opt.tafeln.length) {   // Wandplatten: nur zum Ansehen, Klicks gehen durch
+      tafel = new T.InstancedMesh(box, new T.MeshStandardMaterial({ roughness: 0.95 }), opt.tafeln.length); tafel.castShadow = tafel.receiveShadow = true; tafel.frustumCulled = false;
+      opt.tafeln.forEach((p, i) => { tafel.setMatrixAt(i, matrix(p)); c.setHex(PLATTE[p.stoff] || 0xd8c9a8); c.offsetHSL(0, 0, ((i * 7919) % 17 - 8) / 260); tafel.setColorAt(i, c); }); scene.add(tafel);
+    }
     const slabH = opt.slab * M, u = (opt.u || 0) * M;   // u: Dicke des Holzbodens über dem Beton
     scene.userData.ground.position.y = -u - slabH - 0.002;
     const F = d.fundament, beton = [...F.platte, ...F.steg.filter(r => Engine.area([r], F.platte) > 1000), ...(F.platte.length ? [] : F.fuesse.map(f => f.rect))];   // sichtbar ist nur, was über dem Gelände liegt
-    for (const [i, r] of beton.entries()) {
+    if (opt.beton !== false) for (const [i, r] of beton.entries()) {
       const m = new T.Mesh(box, new T.MeshStandardMaterial({ color: 0xbdbbb5, roughness: 1 }));
       m.scale.set((r[2] - r[0]) * M, slabH, (r[3] - r[1]) * M); m.position.set((r[0] + r[2]) / 2 * M, -u - slabH / 2 - i * 1e-5, (r[1] + r[3]) / 2 * M);
       m.receiveShadow = true; extra.add(m);
@@ -101,6 +108,7 @@
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const wi = new Map(data.walls.map((w, i) => [w.id, i]));
     const order = items.map((p, i) => ({ i, k: p.wall === 'Boden' ? -1e6 + ['Randbalken', 'Auflagerholz', 'Bodenträger', 'Bodenbalken'].indexOf(p.role) * 1e5 + p.box[0] + p.box[1] : p.wall === 'Decke' ? 8e5 + (p.box[0] + p.box[1]) / 100 : p.roof ? 1e6 + ORD.indexOf(p.role) * 1e4 + (p.roof.c[0] + p.roof.c[1]) / 10 : p.own ? 9e5 + ORD.indexOf(p.role) * 1e3 + (p.box[0] + p.box[1]) / 100 : (p.role === 'Schwelle' ? 0 : 1000) + (wi.get(p.wall) || 0) * 1000 + ORD.indexOf(p.role) * 50 + p.s0 / 1000 })).sort((a, b) => a.k - b.k);
+    if (tafel) tafel.visible = false;
     anim = { order, t0: performance.now(), total: 6500, fall: 650, m: new T.Matrix4(), done: -1 };
     render();
   }
@@ -114,7 +122,7 @@
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (done !== a.done) { a.done = done; cb.count(done); }
-    if (done === n) anim = null;
+    if (done === n) { anim = null; if (tafel) tafel.visible = true; }
   }
 
   function pointers() {

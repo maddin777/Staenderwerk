@@ -266,8 +266,9 @@
       if (hitOp(h)) return; picked = piece; const w = h && D.walls.find(q => q.key === h.wall.key); sel = w && (!piece || !piece.roof) ? { wall: w.key } : null; if (w) wallKey = w.key; draw();
     }
   };
-  function draw3() { if (!View3D.active) return; const show = p => $('showroof').checked || !p.roof || !!p.own || p.role === 'Mittelpfette'; View3D.update(D, { show, slab: model.rules.slab, u: D.boden ? D.boden.u : 0, height: model.rules.height, sel: sel && (sel.op || sel.own), selWall: sel && sel.wall }); d3.count(D.pieces.filter(show).length); }
-  $('play').onclick = () => View3D.play(); $('home').onclick = () => View3D.home(); $('showroof').onchange = draw3;
+  function draw3() { if (!View3D.active) return; const an = k => $('show' + k).checked, show = p => p.wall === 'Boden' ? an('boden') : p.wall === 'Decke' ? an('decke') : an('roof') || !p.roof || !!p.own || p.role === 'Mittelpfette';
+    $('showboden').parentElement.hidden = !D.boden; $('showdecke').parentElement.hidden = !D.decke; View3D.update(D, { show, beton: an('beton'), tafeln: an('platten') ? Aufbau.tafeln(model, platten()) : [], slab: model.rules.slab, u: D.boden ? D.boden.u : 0, height: model.rules.height, sel: sel && (sel.op || sel.own), selWall: sel && sel.wall }); d3.count(D.pieces.filter(show).length); }
+  $('play').onclick = () => View3D.play(); $('home').onclick = () => View3D.home(); for (const k of ['roof', 'decke', 'boden', 'beton', 'platten']) $('show' + k).onchange = draw3;
 
   /* ---------- Wandplan ---------- */
   const TONE = { Schwelle: '#d6a567', Rähm: '#d6a567', Sturz: '#c98f4a', Querriegel: '#f0d6ae', Kurzstiel: '#ecca9a', Brüstungsriegel: '#dcae74', Sturzstiel: '#e0b67d' };
@@ -320,11 +321,11 @@
     const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`;
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke oder Fundament aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${weg.length === 1 ? 'Eine Angabe' : weg.length + ' Angaben'} zu Schichten, Boden, Decke, Fundament oder Preisen aus der zuletzt gelesenen Datei nicht übernommen, dafür gelten Startwerte: ${esc(weg.slice(0, 8).join('; '))}${weg.length > 8 ? ' und weitere' : ''}.</div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'decke', 'dach'].map(schichtHTML).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
-  function grundHTML() {
+  function grundHTML(druck) {   // druck: ohne Eingabefelder, alles aufgeklappt
     const F = D.fundament, g = Aufbau.gruendung(model, D, frost()), R = model.rules, land = model.bau.land ? E.LAENDER[model.bau.land] : '', titel = `<h3>Fundament: ${E.FUNDAMENTE[F.art]}</h3>`;
     if (g.leer) return titel + '<p>Es gibt noch keine Wände, unter denen ein Fundament liegen könnte.</p>';
     const feld = (k, label) => `<label class="f"><span>${label} <small>mm</small></span><input data-g="${k}" id="g-${k}" inputmode="decimal" placeholder="${mm(g.masse[k])}" value="${model.grund[k] === undefined ? '' : String(model.grund[k]).replace('.', ',')}"></label>`;
@@ -335,16 +336,16 @@
       : g.von === 'annahme' ? sag(`${land ? `Für ${land} ist keine Frosttiefe hinterlegt. ` : ''}Die Tiefe von ${mm(g.masse.tiefe)} mm ist nur eine Annahme ohne Quelle. Frag Bauamt oder Fachperson nach der Frosttiefe an deinem Ort`)
       : g.von === 'land' ? sag(`Die Tiefe von ${mm(g.masse.tiefe)} mm folgt dem größten hinterlegten Wert für ${land}. An deinem Ort kann ein anderer gelten`, false) : g.frost.length ? '' : sag(`${land ? `Für ${land}` : 'Ohne Land'} ist keine Frosttiefe hinterlegt, deine Tiefe ist deshalb nicht verglichen`);
     const vgl = g.frost.length ? table([`Frosttiefe ${land}, falls das zutrifft`, '>Angabe', '>Dein Fundament', 'Ergebnis'], g.frost.map(v => [esc(v.zeile.fuer || 'allgemein') + (v.zeile.hinweis ? `<small>${esc(v.zeile.hinweis)}</small>` : ''), (v.zeile.von === v.zeile.bis ? '' : mm(v.zeile.von) + ' bis ') + mm(v.zeile.bis) + ' mm', mm(g.masse.tiefe) + ' mm', v.ok ? 'tief genug' : g.masse.tiefe >= v.zeile.von ? 'nur für einen Teil der Lagen tief genug' : 'nicht tief genug'])) : '';
-    return titel + `<p class="note"><b>Keine Bemessung.</b> Breite, Tiefe, Abstand und Kies sind Annahmen und keine statische Berechnung. Bewehrung, Tragfähigkeit des Bodens, Verankerung und Entwässerung fehlen. Grau steht der Startwert. ${!F.platte.length ? `Die Fundamente ragen ${mm(R.slab)} mm über das Gelände, einstellbar in der Seitenleiste als Bodenplatte.` : 'Die Dicke der Bodenplatte stellst du in der Seitenleiste ein.'}</p><div class="form">${felder}</div>`
-      + tiefe + D.fundament.issues.map(i => sag(i.text)).join('') + grundPlan(F) + table(['Menge', '>Rauminhalt'], rows)
+    return titel + `<p class="note"><b>Keine Bemessung.</b> Breite, Tiefe, Abstand und Kies sind Annahmen und keine statische Berechnung. Bewehrung, Tragfähigkeit des Bodens, Verankerung und Entwässerung fehlen. ${druck ? (!F.platte.length ? `Die Fundamente ragen ${mm(R.slab)} mm über das Gelände.` : '') + (F.fuesse.length ? ` Einzelfundamente ${mm(g.masse.seite)} × ${mm(g.masse.seite)} mm.` : '') + (F.streifen.length ? ` Streifen ${mm(g.masse.breite)} mm breit.` : '') + (F.art === 'platte' ? '' : ` Tiefe ${mm(g.masse.tiefe)} mm unter Gelände.`) : `Grau steht der Startwert. ${!F.platte.length ? `Die Fundamente ragen ${mm(R.slab)} mm über das Gelände, einstellbar in der Seitenleiste als Bodenplatte.` : 'Die Dicke der Bodenplatte stellst du in der Seitenleiste ein.'}`}</p>${druck ? '' : `<div class="form">${felder}</div>`}`
+      + tiefe + D.fundament.issues.map(i => sag(i.text)).join('') + grundPlan(F, druck) + table(['Menge', '>Rauminhalt'], rows)
       + '<p class="note">Aushub ist das feste Volumen genau unter den Bauteilen, ohne Arbeitsraum, Böschung, Oberboden und Auflockerung. Überschneidungen an Ecken und Kreuzungen zählen einmal.</p>' + vgl;
   }
-  function grundPlan(F) {   // Draufsicht; Nullpunkt der Tabelle ist die linke obere Außenecke des Ständerwerks
+  function grundPlan(F, druck) {   // Draufsicht; Nullpunkt der Tabelle ist die linke obere Außenecke des Ständerwerks
     const rects = [...F.platte, ...F.streifen, ...F.fuesse.map(f => f.rect)], wände = D.walls.map(E.wallRect), all = [...rects, ...wände], x0 = Math.min(...all.map(r => r[0])), y0 = Math.min(...all.map(r => r[1])), x1 = Math.max(...all.map(r => r[2])), y1 = Math.max(...all.map(r => r[3]));
     const nx = Math.min(...wände.map(r => r[0])), ny = Math.min(...wände.map(r => r[1])), nX = Math.max(...wände.map(r => r[2])), nY = Math.max(...wände.map(r => r[3])), W = 900, k = Math.min((W - 90) / (x1 - x0), 560 / (y1 - y0)), X = v => 70 + (v - x0) * k, Y = v => 40 + (v - y0) * k, H = Y(y1) + 14;
     const kiste = (r, c) => `<rect x="${X(r[0])}" y="${Y(r[1])}" width="${(r[2] - r[0]) * k}" height="${(r[3] - r[1]) * k}" ${c}/>`;
     const svg = `<svg class="elev" viewBox="0 0 ${W} ${H}" role="img" aria-label="Fundamentplan von oben">${F.platte.map(r => kiste(r, 'fill="#e6e4de"')).join('')}${F.streifen.map(r => kiste(r, 'fill="#aaa79f"')).join('')}${F.fuesse.map(f => kiste(f.rect, `fill="#aaa79f" stroke="${INK}"`)).join('')}${wände.map(r => kiste(r, `fill="none" stroke="${INK}" stroke-dasharray="4 3"`)).join('')}${F.fuesse.map(f => `<text x="${X(f.x)}" y="${Y(f.y) + 4}" font-size="11" text-anchor="middle" fill="${INK}">${f.name}</text>`).join('')}${dim(X(nx), 18, X(nX), 18, mm(nX - nx))}${dim(30, Y(ny), 30, Y(nY), mm(nY - ny))}</svg>`;
-    return `<h4>Fundamentplan</h4><p class="note">Von oben, Maße in mm. Dunkel: Fundament, ${F.platte.length ? 'hell: Bodenplatte, ' : ''}gestrichelt: Wände.</p>${svg}` + (F.fuesse.length ? `<details><summary>Lage der ${F.fuesse.length === 1 ? 'Mitte des Fundaments' : F.fuesse.length + ' Fundamente'}, gemessen ab der linken oberen Außenecke der Wände</summary>${table(['Nr.', '>nach rechts', '>nach unten', 'trägt'], F.fuesse.map(f => [f.name, mm(f.x - nx), mm(f.y - ny), f.wer.join(', ')]))}</details>` : '');
+    return `<h4>Fundamentplan</h4><p class="note">Von oben, Maße in mm. Dunkel: Fundament, ${F.platte.length ? 'hell: Bodenplatte, ' : ''}gestrichelt: Wände.</p>${svg}` + (F.fuesse.length ? `<details${druck ? ' open' : ''}><summary>Lage der ${F.fuesse.length === 1 ? 'Mitte des Fundaments' : F.fuesse.length + ' Fundamente'}, gemessen ab der linken oberen Außenecke der Wände</summary>${table(['Nr.', '>nach rechts', '>nach unten', 'trägt'], F.fuesse.map(f => [f.name, mm(f.x - nx), mm(f.y - ny), f.wer.join(', ')]))}</details>` : '');
   }
   $('v-bau').addEventListener('change', e => {   // Fundamentmaße: leer heißt Startwert
     const k = e.target.dataset.g; if (!k) return; const grund = { ...model.grund }, l = E.GRUND[k], id = e.target.id, v = parse(e.target.value);
@@ -352,13 +353,13 @@
     set({ ...model, grund }); const f = $(id); if (f) f.focus();
   });
   /* Schichten eines Bauteils: Auswahl je Platz, Ergebnis, Hinweise und Vergleich mit den Werten des Landes */
-  function schichtHTML(teil) {
+  function schichtHTML(teil, druck) {   // druck: Text statt Eingabefelder
     const A = Aufbau, r = A.rechne(model, D, teil), titel = `<h3>${A.TEIL[teil]}: Schichten ${A.RICHTUNG[teil]}</h3>`; if (r.leer === '') return '';   // gibt es in diesem Gebäude nicht
     if (r.leer) return titel + `<p>${r.leer}</p>`;
-    const box = (e, k, v, label) => `<input class="n" inputmode="decimal" data-s="${teil}.${e.platz}" data-k="${k}" id="s-${teil}-${e.platz}-${k}" aria-label="${A.TEIL[teil]}, ${A.platzName(teil, e.platz)}, ${label}" value="${v === null ? '' : String(Math.round(v * 1000) / 1000).replace('.', ',')}">`;
+    const box = (e, k, v, label) => druck ? (v === null ? 'fehlt' : String(Math.round(v * 1000) / 1000).replace('.', ',')) : `<input class="n" inputmode="decimal" data-s="${teil}.${e.platz}" data-k="${k}" id="s-${teil}-${e.platz}-${k}" aria-label="${A.TEIL[teil]}, ${A.platzName(teil, e.platz)}, ${label}" value="${v === null ? '' : String(Math.round(v * 1000) / 1000).replace('.', ',')}">`;
     const name = s => s === 'ohne' ? 'ohne' : A.STOFFE[s].name;
     const rows = r.liste.map(e => {
-      const wahl = `<select data-s="${teil}.${e.platz}" data-k="stoff" id="s-${teil}-${e.platz}-stoff" aria-label="${A.TEIL[teil]}, ${A.platzName(teil, e.platz)}, Baustoff"><option value="">Startwert: ${name(e.start)}</option>${[...(A.pflicht(teil, e.platz) ? [] : ['ohne']), ...A.wahl(teil, e.platz)].map(s => `<option value="${s}" ${e.eigen && s === e.stoff ? 'selected' : ''}>${name(s)}</option>`).join('')}</select>`;
+      const wahl = druck ? name(e.stoff) : `<select data-s="${teil}.${e.platz}" data-k="stoff" id="s-${teil}-${e.platz}-stoff" aria-label="${A.TEIL[teil]}, ${A.platzName(teil, e.platz)}, Baustoff"><option value="">Startwert: ${name(e.start)}</option>${[...(A.pflicht(teil, e.platz) ? [] : ['ohne']), ...A.wahl(teil, e.platz)].map(s => `<option value="${s}" ${e.eigen && s === e.stoff ? 'selected' : ''}>${name(s)}</option>`).join('')}</select>`;
       if (!e.m) return [A.platzName(teil, e.platz), wahl, '', '', '', ''];
       const hat = k => A.felder(e.m).includes(k), kenn = [hat('sd') ? `sd ${box(e, 'sd', e.sd, 'sd-Wert in m')} m` : '', hat('lam') ? `λ ${box(e, 'lam', e.lam, 'Wärmeleitfähigkeit in W/mK')}` : '',
         hat('kg') ? `${box(e, 'kg', e.mass, 'Gewicht in kg/m²')} kg/m²` : '', hat('rho') && !e.m.rho ? `${box(e, 'rho', e.rho, 'Rohdichte in kg/m³')} kg/m³` : ''].filter(Boolean).map(x => `<span class="k">${x}</span>`).join('');
@@ -366,11 +367,12 @@
     });
     const land = model.bau.land && Laender.WERTE[model.bau.land], ref = v => v === null ? 'keine Anforderung' : num(v, 2);
     const zeilen = land && land.u !== Laender.NICHT ? A.vergleich(r, land.u) : [];
-    const vgl = r.U === null || teil === 'platte' ? '' : teil === 'decke' ? '<p class="note">Für die Decke sind keine Länderwerte hinterlegt.</p>' : !land ? '<p class="note">Wähle oben ein Land, dann steht hier der Vergleich mit dessen Werten.</p>' : land.u === Laender.NICHT ? `<p>Vergleich mit ${E.LAENDER[model.bau.land]}: <span class="none">${Laender.NICHT}</span></p>`
+    const vgl = r.U === null || teil === 'platte' ? '' : teil === 'decke' ? '<p class="note">Für die Decke sind keine Länderwerte hinterlegt.</p>' : !land ? '<p class="note">' + (druck ? 'Kein Land gewählt, deshalb kein Vergleich mit Vorgaben.' : 'Wähle oben ein Land, dann steht hier der Vergleich mit dessen Werten.') + '</p>' : land.u === Laender.NICHT ? `<p>Vergleich mit ${E.LAENDER[model.bau.land]}: <span class="none">${Laender.NICHT}</span></p>`
       : table([`Vergleich mit ${E.LAENDER[model.bau.land]}, falls das zutrifft`, '>Vorgabe', '>Dein Aufbau', 'Ergebnis'], zeilen.map(v => {
         const rc = v.zeile.art === 'rc', eh = rc ? ' m²K/W' : ' W/m²K', text = v.ok === null ? 'keine Anforderung' : v.zeile.art === 'ref' ? (v.ok ? 'mindestens so gut wie der Vergleichswert' : 'schlechter als der Vergleichswert, das ist kein Ausschluss') : v.ok ? 'erfüllt' : 'nicht erfüllt';
         return [esc(v.zeile.fuer), v.soll === null ? '' : (rc ? 'Rc mindestens ' : v.zeile.art === 'ref' ? 'U Vergleich ' : 'U höchstens ') + ref(v.soll) + eh, (rc ? 'Rc ' : 'U ') + num(v.ist, v.soll !== null && !v.ok && num(v.ist, 2) === num(v.soll, 2) ? 4 : 2) + eh, text];
       }));
+    if (druck) for (let i = rows.length; i--;) if (!r.liste[i].m) rows.splice(i, 1);
     return titel + table(['Schicht', 'Baustoff', '>Dicke mm', 'Kennwert', '>Fläche', '>Gewicht'], rows)
       + `<div class="figs">${r.U === null ? '' : `<div><b>${num(r.U, 2)}</b>U-Wert, W/m²K</div>`}${teil === 'platte' ? '' : `<div><b>${num(r.f * 100)} %</b>Holzanteil im Gefach</div>`}<div><b>${r.gewicht.fehlt.length ? 'über ' : ''}${num(r.gewicht.summe)} kg</b>Gewicht, davon ${num(r.gewicht.holz)} kg Holz</div></div>`
       + r.hinweise.map(h => `<div class="issue${h.stufe === 'warn' ? '' : ' soft'}">${esc(h.text)}.</div>`).join('') + vgl;
@@ -407,17 +409,17 @@
     const W = plan.H, H = plan.W, fs = W / 20;
     return `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 ${W + 20} ${H + 20}" role="img" aria-label="Zuschnitt einer Platte"><rect width="${W}" height="${H}" fill="#dddbd5" stroke="${INK}" stroke-width="8"/>${b.map(({ t, x, y }) => { const g = Math.min(fs, t.l / (t.pos.length * 0.62), t.b * 0.95), lang = `${mm(Math.round(t.l))} × ${mm(Math.round(t.b))}`, zwei = t.b > g * 2.3 && t.l > lang.length * g * 0.45; return `<rect x="${y}" y="${x}" width="${t.l}" height="${t.b}" fill="#f6e6cb" stroke="${INK}" stroke-width="6"/>${t.voll ? '' : t.form.ecken ? `<path d="M${y} ${x}h${t.l}v${t.b}h${-t.l}ZM${t.form.ecken.map(p => (y + p[1]) + ' ' + (x + p[0])).join('L')}Z" fill="#dddbd5" fill-rule="evenodd" stroke="${INK}" stroke-width="6"/>` : t.form.aus.map(a => `<rect x="${y + a[1]}" y="${x + a[0]}" width="${a[3] - a[1]}" height="${a[2] - a[0]}" fill="#dddbd5" stroke="${INK}" stroke-width="6"/>`).join('')}<text x="${y + t.l / 2}" y="${x + t.b / 2 + (zwei ? -g * 0.1 : g * 0.36)}" font-size="${g}" text-anchor="middle" fill="${INK}">${t.pos}</text>${zwei ? `<text x="${y + t.l / 2}" y="${x + t.b / 2 + g * 0.85}" font-size="${g * 0.75}" text-anchor="middle" fill="${INK}">${lang}</text>` : ''}`; }).join('')}</svg><figcaption>${n} ×</figcaption></figure>`;
   }
+  const ausschnitt = (p, trenn) => { const zahl = v => num(v, v % 1 ? 1 : 0); return p.voll ? '' : p.form.ecken ? 'schräg, Ecken bei ' + p.form.ecken.map(e => e.map(zahl).join(' / ')).join(', ') : p.form.genau ? p.form.aus.map(a => `Ausschnitt ${zahl(a[2] - a[0])} × ${zahl(a[3] - a[1])} bei ${zahl(a[0])} / ${zahl(a[1])}`).join(trenn) : 'mit Ausschnitt, Form siehe Verlegung'; };
   function plattenTeil(g) {
     const arten = new Map(); let aus = 0; for (const b of g.platten) { if (b.length === 1 && b[0].t.b * b[0].t.l > plan.W * plan.H - 1000) { if (!b[0].t.voll) aus++; continue; } const k = b.map(c => c.t.pos + '@' + Math.round(c.x) + ',' + Math.round(c.y)).join(); const a = arten.get(k) || { b, n: 0 }; a.n++; arten.set(k, a); }
-    const zahl = v => num(v, v % 1 ? 1 : 0), ausschnitt = p => p.voll ? '' : p.form.ecken ? 'schräg, Ecken bei ' + p.form.ecken.map(e => e.map(zahl).join(' / ')).join(', ') : p.form.genau ? p.form.aus.map(a => `Ausschnitt ${zahl(a[2] - a[0])} × ${zahl(a[3] - a[1])} bei ${zahl(a[0])} / ${zahl(a[1])}`).join('<br>') : 'mit Ausschnitt, Form siehe Verlegung';
-    const ganze = g.stueck - aus - [...arten.values()].reduce((a, v) => a + v.n, 0);
-    return `<h4>${g.zeichen}: Verlegung</h4>${g.orte.map(o => `<p><b>${o.name}</b></p><div class="tafeln">${o.flaechen.map(flaecheSVG).join('')}</div>`).join('')}
-      <h4>${g.zeichen}: Teile</h4><p class="note">Breite und Länge zählen wie auf der Platte. Ausschnitte und Ecken stehen als Breite × Länge; „bei“ zählt von der linken und der unteren Kante der stehenden Platte, gesehen wie in der Zeichnung.</p>${table(['Teil', '>Breite mm', '>Länge mm', '>Stück', ''], g.pos.map(p => [p.pos, zahl(p.b), zahl(p.l), p.n, ausschnitt(p)]))}
-      <h4>${g.zeichen}: Zuschnitt</h4>${ganze ? `<p>${ganze} ${ganze === 1 ? 'Platte bleibt' : 'Platten bleiben'} ganz.${aus ? ` Aus ${aus} weiteren wird nur je ein Teil in voller Größe mit Ausschnitt.` : ''}</p>` : ''}${arten.size ? `<p class="note">Grau ist Rest. Sägeschnitt ${mm(model.rules.kerf)} mm.</p><div class="tafeln klein">${[...arten.values()].map(a => schnittSVG(a.b, a.n)).join('')}</div>` : ''}`;
+    const zahl = v => num(v, v % 1 ? 1 : 0), ganze = g.stueck - aus - [...arten.values()].reduce((a, v) => a + v.n, 0);
+    return `<h4>${g.zeichen}: Verlegung</h4>${g.orte.map(o => `<p class="vor"><b>${o.name}</b></p><div class="tafeln">${o.flaechen.map(flaecheSVG).join('')}</div>`).join('')}
+      <h4>${g.zeichen}: Teile</h4><p class="note">Breite und Länge zählen wie auf der Platte. Ausschnitte und Ecken stehen als Breite × Länge; „bei“ zählt von der linken und der unteren Kante der stehenden Platte, gesehen wie in der Zeichnung.</p><div class="teile">${table(['Teil', '>Breite mm', '>Länge mm', '>Stück', ''], g.pos.map(p => [p.pos, zahl(p.b), zahl(p.l), p.n, ausschnitt(p, '<br>')]))}</div>
+      <h4>${g.zeichen}: Zuschnitt</h4>${ganze ? `<p>${ganze} ${ganze === 1 ? 'Platte bleibt' : 'Platten bleiben'} ganz.${aus ? ` Aus ${aus} weiteren wird nur je ein Teil in voller Größe mit Ausschnitt.` : ''}</p>` : ''}${arten.size ? `<p class="note vor">Grau ist Rest. Sägeschnitt ${mm(model.rules.kerf)} mm.</p><div class="tafeln klein">${[...arten.values()].map(a => schnittSVG(a.b, a.n)).join('')}</div>` : ''}`;
   }
   function plattenHTML(alles) {
-    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + '<p>Dein Aufbau enthält noch keine Platten. Wähle sie oben bei den Schichten.</p>';
-    return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß, das stellst du in der Seitenleiste ein. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in versetzten Reihen. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
+    const p = platten(), titel = '<h3>Plattenplan</h3>'; if (!p.gruppen.length) return titel + '<p>Dein Aufbau enthält noch keine Platten.' + (alles ? '' : ' Wähle sie oben bei den Schichten.') + '</p>';
+    return titel + `<p class="note">Alle Platten sind ${mm(p.W)} × ${mm(p.H)} mm groß${alles ? '' : ', das stellst du in der Seitenleiste ein'}. An Wänden stehen sie, in Dach, Decke und Boden liegen sie in versetzten Reihen. Reste werden in anderen Teilen derselben Platte verwendet, kein Teil wird gedreht. Innenwände bekommen auf beiden Seiten den Baustoff der Raumseite. Nicht enthalten: Giebel über dem Rähm, die Stirnseite von Boden und Decke und die Plattendicke an Ecken.</p>
       ${table(['', 'Platte', '>Fläche', '>Platten', '>Verschnitt'], p.gruppen.map(g => [g.zeichen, `${esc(g.name)}, ${mm(g.d)} mm<small>${g.orte.map(o => `${o.name}: ${num(o.netto, 1)} m²`).join('<br>')}</small>`, num(g.netto, 1) + '\u00a0m²', num(g.stueck), num(g.verschnitt / g.brutto * 100) + '\u00a0%']))}${p.hinweise.map(h => `<div class="issue soft">${esc(h)}.</div>`).join('')}`
       + p.gruppen.map(g => { const k = g.stoff + g.d, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
@@ -460,43 +462,65 @@
   /* ---------- Material ---------- */
   const NOTE = '<div class="nostatic"><b>Keine statische Berechnung!</b> Querschnitte, Abstände, Stürze, Pfetten, Pfosten, Dach und Fundament sind nur Annahmen. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.</div>';
   const sec = s => s.replace(/\./g, ',');
-  function betonZeilen() {   // [Bezeichnung, Maß, Fläche oder null, m³]
-    const g = Aufbau.gruendung(model, D, frost()), R = model.rules, n = D.fundament.fuesse.length, z = [];
-    if (g.platte > 0) z.push(['Bodenplatte', mm(R.slab) + ' mm', D.q.slabArea, D.q.slabVol]);
-    if (g.gruendung > 1e-9) z.push([g.art === 'punkt' ? `${n} Punktfundamente` : 'Streifenfundament' + (n ? ` und ${n} Einzelfundamente` : ''), mm(g.masse.tiefe) + ' mm tief', null, g.gruendung]); return z;
+  const bedarf = () => Aufbau.bedarf(model, D, frost(), platten()), euro = v => num(v, 2) + '\u00a0€';
+  function kostenHTML(druck) {   // Mengen mit Preisfeld; im Druck nur Werte
+    const b = bedarf(), ohne = b.ohne.length, fehlt = D.buy.tooLong.length; if (!b.posten.length) return '<h3>Mengen und Kosten</h3><p>Noch nichts geplant.</p>';
+    const zeilen = b.posten.map(p => [
+      (p.zeichen ? p.zeichen + ': ' : '') + esc(p.name) + (p.orte.length ? `<small>${p.orte.map(o => `${o.name}: ${num(o.netto, p.einheit === 'm²' ? 1 : 2)} ${p.einheit}`).join('<br>')}</small>` : ''), p.netto === null ? '' : num(p.netto, 1) + '\u00a0m²',
+      p.stueck ? `${num(p.stueck)}\u00a0Platten<small>${num(p.menge, 1)} m²</small>` : num(p.menge, p.einheit === 'm²' ? 1 : 2) + '\u00a0' + p.einheit,
+      druck ? (p.preis === null ? '–' : `${num(p.preis, 2)}\u00a0€/${p.einheit}`) : `<span class="k"><input class="n" inputmode="decimal" data-preis="${p.key}" id="p-${p.key}" aria-label="Preis ${esc(p.name)}, Euro je ${p.einheit}" value="${p.preis === null ? '' : String(p.preis).replace('.', ',')}"> €/${p.einheit}</span>`, p.kosten === null ? '–' : euro(p.kosten)]);
+    zeilen.push([`<b>${ohne ? 'Summe der Posten mit Preis' : 'Summe'}</b>`, '', '', '', `<b>${ohne === b.posten.length ? '–' : euro(b.summe)}</b>`]);
+    return `<h3>Mengen und Kosten</h3><p class="note">Preise trägst du selbst ein, das Tool hinterlegt keine. Platten kommen aus dem Plattenplan mit ${mm(model.rules.panelW)} × ${mm(model.rules.panelH)} mm, bezahlt wird die ganze Platte. Dämmung, Bretter, Bahnen und Eindeckung zählen nach Fläche mit ${mm(model.rules.sheetWaste)} % Zuschlag, Bauholz nach ganzen Stangen.</p>
+    ${table(['Material', '>Fläche', '>Bedarf', '>Preis', '>Kosten'], zeilen)}
+    ${ohne ? `<p>Ohne Preis und nicht in der Summe: ${esc(b.ohne.join('; '))}.</p>` : ''}${fehlt ? `<div class="issue">${fehlt === 1 ? 'Ein Holz ist' : fehlt + ' Hölzer sind'} länger als die längste Lagerlänge und fehlen in Bedarf und Kosten.</div>` : ''}
+    <p class="note">Nicht enthalten: Fenster, Türen, Verbindungsmittel, Lattung hinter Fassaden, Giebel über dem Rähm, Bewehrung, Schalung, Dachrinnen, Lieferung und Arbeitszeit. Aushub ist das feste Volumen ohne Arbeitsraum und Auflockerung.</p>`;
   }
-  function materialHTML() {
-    const b = D.buy, q = D.q, R = model.rules;
+  $('v-mat').addEventListener('change', e => {   // Preise: leer heißt kein Preis
+    const k = e.target.dataset.preis; if (!k) return; const t = e.target.value.trim(), v = t === '' ? null : parse(t), id = e.target.id, l = k === 'holz' ? LIM.price : E.PREIS;
+    if (v !== null && (!Number.isFinite(v) || v < l[0] || v > l[1])) { flash(`Erlaubt sind ${mm(l[0])} bis ${mm(l[1])} €`); drawMat(); return $(id).focus(); }
+    if (k === 'holz') set({ ...model, rules: { ...model.rules, price: v || 0 } }); else { const preise = { ...model.preise }; if (v === null) delete preise[k]; else preise[k] = v; set({ ...model, preise }); }
+    const f = $(id); if (f) f.focus();
+  });
+  function materialHTML(druck) {
+    const b = D.buy, R = model.rules;
     return `<h2>Material für ${esc(model.name)}</h2>
     <div class="figs"><div><b>${num(D.pieces.length)}</b>Hölzer</div><div><b>${num(b.net / 1000, 1)} m</b>Zuschnitt</div><div><b>${num(b.bought / 1000, 1)} m</b>Einkauf</div><div><b>${num(b.vol, 2)} m³</b>Holz</div><div><b>${b.bought ? num(b.waste / b.bought * 100, 1) : 0} %</b>Verschnitt</div>${R.price ? `<div><b>${num(b.vol * R.price)} €</b>Holz bei ${num(R.price)} €/m³</div>` : ''}</div>
     ${NOTE}
     ${D.issues.map(i => `<div class="issue${i.soft ? ' soft' : ''}">${esc(i.text)}</div>`).join('')}
     <h3>Einkauf Holz</h3>${table(['Querschnitt mm', '>Lagerlänge mm', '>Stangen', '>Summe m', '>m³'], b.list.map(l => [sec(l.sec), mm(l.stock), l.n, num(l.n * l.stock / 1000, 1), num(l.vol, 3)]))}
-    <h3>Platten, Dämmung, Fundament</h3>${table(['Material', '>Fläche / Menge', '>Bedarf'], [
-      ['Beplankung außen, nur Außenwände', num(q.extNet, 1) + ' m²', `${q.panels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`], ['Beplankung innen, Innenwände beidseitig', num(q.lining, 1) + ' m²', `${q.liningPanels} Platten ${mm(R.panelW)} × ${mm(R.panelH)}`],
-      ['Gefachdämmung Außenwände, ' + mm(R.extDepth) + ' mm', num(q.insul, 1) + ' m²', num(q.insul * R.extDepth / 1000, 2) + ' m³'], ...betonZeilen().map(z => [`${z[0]}, ${z[1]}`, z[2] === null ? '' : num(z[2], 1) + ' m²', num(z[3], 2) + ' m³ Beton'])])}
-    <p class="note">Platten nach Fläche mit ${mm(R.sheetWaste)} % Zuschlag, ohne Plattenaufteilung. Längen von Sparren und Schiftern gelten über alles, einschließlich Schrägschnitt. Boden, Decke und Dach sind bei Platten und Dämmung nicht enthalten, ihre Flächen stehen im Reiter „Gebäude“.</p>
+    <p class="note">Längen von Sparren und Schiftern gelten über alles, einschließlich Schrägschnitt.</p>
+    ${kostenHTML(druck)}
     <h3>Zuschnittliste</h3>${table(['Pos.', 'Bauteil', '>Querschnitt', '>Länge mm', '>Stück', 'Wände'], D.cuts.map(c => [c.pos, c.role, sec(c.sec), mm(c.len), c.n, c.walls.join(', ')]))}
     <h3>Sägeplan</h3><p class="note">Jede Zeile ist eine Stange. Die Nummern sind Positionen aus der Zuschnittliste, schraffiert ist der Rest. Sägeschnitt ${mm(R.kerf)} mm.</p>
     <div class="x"><div class="saw">${b.plans.map(p => `<span>${p.n} × ${sec(p.sec)}, ${mm(p.stock)}</span><div class="bar">${p.cuts.map(c => `<i style="width:${c.len / p.stock * 100}%" title="Pos. ${c.pos}: ${mm(c.len)} mm">${c.pos}</i>`).join('')}</div><span class="r">Rest ${mm(Math.round(p.waste))}</span>`).join('')}</div></div>`;
   }
-  function drawMat() { $('v-mat').innerHTML = `<div class="sheet"><div class="row" style="margin:0 0 16px"><button data-csv="cut">Zuschnittliste als CSV</button><button data-csv="buy">Einkaufsliste als CSV</button></div>${materialHTML()}</div>`; }
+  function drawMat() { $('v-mat').innerHTML = `<div class="sheet"><div class="row" style="margin:0 0 16px"><button data-csv="cut">Zuschnittliste als CSV</button><button data-csv="buy">Einkaufsliste als CSV</button><button data-csv="platten">Plattenteile als CSV</button></div>${materialHTML()}</div>`; }
 
   function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
   const fname = s => (model.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'Projekt') + s;
   function csv(kind) {
-    const c = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : '"' + String(v).replace(/"/g, '""') + '"', R = model.rules, q = D.q;
-    const rows = kind === 'cut' ? [['Pos', 'Bauteil', 'Querschnitt mm', 'Länge mm', 'Stück', 'Wände'], ...D.cuts.map(g => [g.pos, g.role, sec(g.sec), g.len, g.n, g.walls.join(' ')])]
-      : [['Artikel', 'Abmessung mm', 'Menge', 'Einheit'], ...D.buy.list.map(l => ['Bauholz ' + sec(l.sec), sec(l.sec) + '×' + mm(l.stock).replace(/\./g, ''), l.n, 'Stück']),
-        ['Platte außen', `${R.panelW}×${R.panelH}`, q.panels, 'Stück'], ['Platte innen', `${R.panelW}×${R.panelH}`, q.liningPanels, 'Stück'], ['Gefachdämmung', String(R.extDepth), Math.round(q.insul * 10) / 10, 'm²'], ...betonZeilen().map(z => ['Beton ' + z[0], z[1].replace(/ mm/, '').replace(/\./g, ''), Math.round(z[3] * 100) / 100, 'm³'])];
+    const c = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : '"' + String(v).replace(/"/g, '""') + '"', R = model.rules, p = platten(), rows = [];
+    if (kind === 'cut') rows.push(['Pos', 'Bauteil', 'Querschnitt mm', 'Länge mm', 'Stück', 'Wände'], ...D.cuts.map(g => [g.pos, g.role, sec(g.sec), g.len, g.n, g.walls.join(' ')]));
+    if (kind === 'platten') rows.push(['Teil', 'Platte', 'Dicke mm', 'Breite mm', 'Länge mm', 'Stück', 'Ausschnitt'], ...p.gruppen.flatMap(g => g.pos.map(t => [t.pos, g.name, g.d, t.b, t.l, t.n, ausschnitt(t, '; ')])));
+    if (kind === 'buy') {   // Platten je Stück, sonst je Einheit; ohne Preis bleibt das Feld leer
+      const b = bedarf(), leer = v => v === null ? '' : v, stk = R.panelW * R.panelH / 1e6;
+      rows.push(['Artikel', 'Abmessung mm', 'Menge', 'Einheit', 'Preis je Einheit €', 'Kosten €'], ...D.buy.list.map(l => ['Bauholz ' + sec(l.sec), sec(l.sec) + '×' + mm(l.stock).replace(/\./g, ''), l.n, 'Stück', '', '']),
+        ...b.posten.map(q => [q.key === 'holz' ? 'Bauholz gesamt, Stangen siehe oben' : q.name, q.stueck ? `${mm(R.panelW).replace(/\./g, '')}×${mm(R.panelH).replace(/\./g, '')}` : '', q.stueck || q.menge, q.stueck ? 'Stück' : q.einheit, leer(q.preis === null || !q.stueck ? q.preis : q.preis * stk), leer(q.kosten)]), ['Summe der Posten mit Preis', '', '', '', '', b.summe]);
+      if (b.ohne.length) rows.push(['Ohne Preis, nicht in der Summe: ' + b.ohne.join('; ')]); if (D.buy.tooLong.length) rows.push([`Achtung: ${D.buy.tooLong.length} Hölzer sind länger als die längste Lagerlänge und fehlen hier`]);
+    }
     rows.push(['Hinweis: Keine statische Berechnung, auch nicht für Fundamente. Vor Einkauf und Bau durch Statiker oder Zimmerei prüfen lassen.']);
-    download(fname(kind === 'cut' ? ' Zuschnitt.csv' : ' Einkauf.csv'), '\ufeff' + rows.map(r => r.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+    download(fname({ cut: ' Zuschnitt.csv', buy: ' Einkauf.csv', platten: ' Plattenteile.csv' }[kind]), '\ufeff' + rows.map(r => r.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  }
+  function gebaeudeDruck(date) {   // Fundament, Schichten und Plattenplan, jeder Teil auf eigener Seite
+    const b = model.bau, kopf = t => `<h2>${esc(model.name)}: ${t}</h2><p>${date}. ${[b.art && E.ARTEN[b.art].name, b.land && E.LAENDER[b.land]].filter(Boolean).join(', ') || 'Ohne Gebäudeart und Land'}.</p>${NOTE}`, s = (t, h) => `<div class="page sheet">${kopf(t)}${h}</div>`;
+    if (!D.walls.length) return ''; const schicht = ['platte', 'boden', 'wand', 'decke', 'dach'].map(t => schichtHTML(t, true)).join('');
+    return s('Fundament', `<div class="grund">${grundHTML(true)}</div>`) + s('Schichten', schicht + '<p class="note"><b>Orientierung, kein Nachweis.</b> Baustoffwerte und Quellen stehen im Tool im Reiter „Gebäude“.</p>') + (platten().gruppen.length ? s('Plattenplan', plattenHTML(true)) : '');
   }
   function buildPrint() {
     const f = D.foot || [0, 0, 1000, 1000], W = 1100, H = 640, k = Math.min((W - 170) / (f[2] - f[0]), (H - 130) / (f[3] - f[1])), c = { k, x: f[0] - 60 / k, y: f[1] - 50 / k };
     const date = new Date().toLocaleDateString('de-DE');
     $('printout').innerHTML = `<div class="page sheet"><h2>${esc(model.name)}: Grundriss</h2><p>${date}. Maße in mm, außen über Ständerwerk.</p>${NOTE}<svg viewBox="0 0 ${W} ${H}">${planMarkup(c, W, H, false)}</svg></div>`
-      + D.walls.map(w => `<div class="page sheet"><h2>${wallHead(w)}</h2><p>${esc(model.name)}, ${date}. ${look(w)}</p>${NOTE}${elevation(w)}${wallTable(w)}</div>`).join('') + `<div class="page sheet">${materialHTML()}</div>`;
+      + D.walls.map(w => `<div class="page sheet"><h2>${wallHead(w)}</h2><p>${esc(model.name)}, ${date}. ${look(w)}</p>${NOTE}${elevation(w)}${wallTable(w)}</div>`).join('') + `<div class="page sheet">${materialHTML(true)}</div>` + gebaeudeDruck(date);
   }
 
   /* ---------- Seitenleiste ---------- */
@@ -552,7 +576,7 @@
     s += `${s ? '<h3>' : '<h2>'}Regeln${s ? '</h3>' : '</h2>'}<label class="f wide"><span>Vorgabe</span><select id="preset">${Object.entries(E.PRESETS).map(([k, p]) => `<option value="${k}" ${k === R.preset ? 'selected' : ''}>${p.name}</option>`).join('')}</select></label><p>Übliche Startwerte, kein Nachweis nach Norm. Alles lässt sich anpassen.</p>`
       + field('height', 'Wandhöhe', R.height) + field('cc', 'Stielabstand', R.cc) + field('t', 'Holzdicke', R.t) + field('extDepth', 'Tiefe Außenwand', R.extDepth) + field('intDepth', 'Tiefe Innenwand', R.intDepth) + field('topPlates', 'Rähmlagen', R.topPlates, 'Stück') + check('blocking', 'Querriegel', R.blocking)
       + '<h3>Sturzhöhe nach Öffnungsbreite</h3>' + field('h1', 'bis 1.200', R.h1) + field('h2', 'bis 1.800', R.h2) + field('h3', 'bis 2.400', R.h3) + field('h4', 'darüber', R.h4)
-      + '<h3>Einkauf</h3>' + `<label class="f wide"><span>Lagerlängen <small>mm, mit Semikolon getrennt</small></span><input data-k="stock" id="f-stock" value="${R.stock.map(v => String(v).replace('.', ',')).join('; ')}"></label>` + field('kerf', 'Sägeschnitt', R.kerf) + field('panelW', 'Plattenbreite', R.panelW) + field('panelH', 'Plattenlänge', R.panelH) + field('sheetWaste', 'Plattenzuschlag', R.sheetWaste, '%') + field('slab', 'Bodenplatte', R.slab) + field('price', 'Holzpreis', R.price, '€/m³');
+      + '<h3>Einkauf</h3>' + `<label class="f wide"><span>Lagerlängen <small>mm, mit Semikolon getrennt</small></span><input data-k="stock" id="f-stock" value="${R.stock.map(v => String(v).replace('.', ',')).join('; ')}"></label>` + field('kerf', 'Sägeschnitt', R.kerf) + field('panelW', 'Plattenbreite', R.panelW) + field('panelH', 'Plattenlänge', R.panelH) + field('sheetWaste', 'Zuschlag Dämmung, Bretter', R.sheetWaste, '%') + field('slab', 'Bodenplatte', R.slab) + field('price', 'Holzpreis', R.price, '€/m³');
     $('panel').innerHTML = s;
   }
   const LIM = { height: [1800, 6000], cc: [200, 1250], t: [20, 120], extDepth: [40, 400], intDepth: [40, 400], topPlates: [1, 3], h1: [60, 600], h2: [60, 600], h3: [60, 600], h4: [60, 600], pitch: [5, 60], overhang: [0, 1500], roofCC: [250, 1500], rafterH: [60, 400], kerf: [0, 10], panelW: [300, 3000], panelH: [600, 6000], sheetWaste: [0, 50], slab: [50, 600], price: [0, 5000] };

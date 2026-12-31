@@ -79,11 +79,18 @@
     }
     return out;
   }
+  /* model.preise: eigene Preise in Euro je m² oder m³, Schlüssel wie in Aufbau.bedarf (Stoff und Dicke, etwa „osb-15“). Startwerte gibt es keine; den Holzpreis führt rules.price. */
+  const PREIS = [0, 100000];
+  function readPreise(p, weg = []) {
+    const out = {}; if (p === undefined) return out; if (!p || typeof p !== 'object' || Array.isArray(p)) { weg.push('Preise insgesamt'); return out; }
+    for (const k of Object.keys(p).slice(0, 300)) { const v = p[k]; if (/^[a-z]{2,30}(-\d{1,4}(\.\d{1,3})?)?$/.test(k) && typeof v === 'number' && v >= PREIS[0] && v <= PREIS[1]) out[k] = v; else weg.push(`Preis, ${k.slice(0, 30)} = ${String(v).slice(0, 30)}`); }
+    return out;
+  }
   function balkenOf(model) {
     const own = model.balken || {}, g = { ...BALKEN0, ...own }, punkt = bauOf(model).fundament === 'punkt';
     return { ...g, startBoden: punkt ? 'holz' : 'ohne', hatBoden: (own.boden || (punkt ? 'holz' : 'ohne')) === 'holz', hatDecke: own.decke === 'holz' };
   }
-  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau(), grund: {}, balken: {} });
+  const blank = rules => ({ name: 'Neues Projekt', rules, segs: [], ops: [], beams: [], posts: [], bau: noBau(), aufbau: noAufbau(), grund: {}, balken: {}, preise: {} });
 
   function bauOf(model) {   // gewählte Werte, ergänzt um die Startwerte der Gebäudeart
     const b = model.bau || noBau(), start = b.art ? ARTEN[b.art].fundament : 'platte';
@@ -920,8 +927,6 @@
       if (w.cls === 'ext') { q.extGross += gross / 1e6; q.extNet += (gross - op) / 1e6; q.insul += (gross - op - timber) / 1e6; } else q.intNet += (gross - op) / 1e6;
     }
     const flaechen = hull(R, walls, rooms, slabRects, roofInfo);
-    const pa = R.panelW * R.panelH / 1e6, f = 1 + R.sheetWaste / 100;
-    q.panels = Math.ceil(q.extNet * f / pa - 1e-9); q.lining = q.extNet + 2 * q.intNet; q.liningPanels = Math.ceil(q.lining * f / pa - 1e-9);
     q.slabArea = slabA / 1e6; q.slabVol = slabA * R.slab / 1e9; q.living = rooms.reduce((a, r) => a + r.area, 0);
     return { walls, rooms, pieces, cuts, buy, issues, q, bau, flaechen, fundament: grund, balken: g, boden, decke: dk, foot, slabRects, roofInfo, beams, posts: own.posts, autos: own.autos, odd: countOdd(pieces, R.cut || 1) };
   }
@@ -1013,7 +1018,7 @@
       { x1: 6000, y1: 0, x2: 6000, y2: 7000 }, { x1: 6000, y1: 3500, x2: 10000, y2: 3500 }, { x1: 0, y1: 2500, x2: 3000, y2: 2500 }, { x1: 3000, y1: 0, x2: 3000, y2: 2500 }]);
     let n = 0; const op = (kind, o, x, y, w, h, sill = 0) => ({ id: 'o' + (++n), kind, o, x, y, w, h, sill });
     return {
-      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(), grund: {}, balken: {},
+      name: 'Beispielhaus', rules: { ...PRESETS.de, preset: 'de' }, segs, bau: noBau(), aufbau: noAufbau(), grund: {}, balken: {}, preise: {},
       ops: [op('door', 'h', 4500, 7000, 1100, 2100), op('window', 'h', 1900, 7000, 2000, 1300, 800), op('window', 'h', 8000, 7000, 1500, 1200, 900),
         op('window', 'h', 8000, 0, 1500, 1200, 900), op('window', 'h', 1500, 0, 800, 600, 1500), op('window', 'h', 4500, 0, 1200, 1200, 900),
         op('window', 'v', 0, 4700, 1600, 1200, 900), op('window', 'v', 10000, 5200, 1200, 1200, 900),
@@ -1042,8 +1047,8 @@
     const posts = arr(m.posts).map((p, i) => ({ id: 's' + (i + 1), x: num(p.x), y: num(p.y), w: size(p.w), d: size(p.d) }));
     // Dateien vor dem Reiter „Gebäude“ hatten immer eine Bodenplatte: Die gilt dort als eigene Wahl
     const bau = noBau(); if (m.bau && typeof m.bau === 'object') for (const k in BAU) bau[k] = pick(m.bau[k], BAU[k]); else bau.fundament = 'platte';
-    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg) };
+    return { name: String(m.name || 'Ohne Namen').slice(0, 80), rules, segs: normalize(segs), ops, beams, posts, bau, aufbau: readAufbau(m.aufbau, weg), grund: readGrund(m.grund, weg), balken: readBalken(m.balken, weg), preise: readPreise(m.preise, weg) };
   }
 
-  root.Engine = { PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
+  root.Engine = { PREIS, PRESETS, normalize, addSegs, roomSegs, removeSpan, moveLine, topology, area, edges, wallRect, opPos, headerH, findWall, checkOpening, doorLeaf, derive, optimize, ROOFS, FUNDAMENTE, ARTEN, LAENDER, BAU, PLAETZE, SCHICHT, GRUND, GRUND0, BALKEN, BALKEN0, balkenOf, blank, bauOf, example, sanitize, secKey };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
