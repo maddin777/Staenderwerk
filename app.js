@@ -15,11 +15,11 @@
   /* ---------- Zustand ---------- */
   let gespeichert = true, altText = null;   // gespeichert: Autospeichern klappt; altText: unlesbarer Stand, von dem es noch keine Kopie gibt
   const store = () => { if (altText !== null) return; try { localStorage.setItem(KEY, JSON.stringify(model)); gespeichert = true; } catch (e) { gespeichert = false; } };   // die Fußzeile meldet es
-  /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt */
-  const merk = w => { weg = w; if (altText !== null) return; try { if (w.length && gespeichert) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
+  /* Was eine Datei oder der gespeicherte Stand enthielt und nicht übernommen wurde. Bleibt auch nach dem Neuladen stehen, bis „Gelesen“, „Neu“ oder eine andere Datei kommt. Klappt das Speichern nicht, liegt dort weiter das alte Haus, also bleibt auch dessen Meldung */
+  const merk = w => { weg = w; if (altText !== null || !gespeichert) return; try { if (w.length) localStorage.setItem(KEY + '.weg', JSON.stringify(w)); else localStorage.removeItem(KEY + '.weg'); } catch (e) { /* ohne Speicher gilt die Meldung bis zum Neuladen */ } };
   const lies = text => { const w = [], m = E.sanitize(JSON.parse(text), w); return { m, w, fremd: Aufbau.fremde(m) }; };
   const istAlt = t => t.startsWith('Dein gespeicherter Stand');   // Meldung über den Stand, der sich beim Start nicht öffnen ließ. Sie bleibt bis „Gelesen“, auch nach „Neu“ und „Öffnen“
-  const altStand = () => { if (altText !== null) return altText; try { return weg.some(istAlt) ? localStorage.getItem(KEY + '.defekt') : null; } catch (e) { return null; } };
+  const altStaende = () => { let k = null; try { k = localStorage.getItem(KEY + '.defekt'); } catch (e) { /* ohne Speicher keine Kopie */ } return [...new Set([altText, k])].filter(t => t !== null); };   // die Kopie bleibt erreichbar, solange es sie gibt, auch nach „Gelesen“
   const grund = err => err instanceof SyntaxError ? 'kein gültiges JSON' : err instanceof RangeError || err instanceof TypeError ? 'nicht zu berechnen' : err.message;
   const fussnote = () => { const t = altText !== null ? '<b>Autospeichern wartet</b>, siehe Reiter „Gebäude“' : !gespeichert ? '<b>Autospeichern geht nicht</b>, bitte Datei speichern' : weg.some(istAlt) ? '<b>Dein alter Stand ist nicht offen</b>, siehe Reiter „Gebäude“' : ''; return t && `<span style="color:var(--red)">${t}</span>`; };
   const wegText = w => w.some(istAlt) ? 'Dein gespeicherter Stand ließ sich nicht öffnen, siehe Reiter „Gebäude“' : `${w.length === 1 ? 'Eine Angabe' : w.length + ' Angaben'} nicht übernommen, siehe Reiter „Gebäude“`;
@@ -329,10 +329,10 @@
   /* ---------- Gebäude ---------- */
   function drawBau() {
     const b = model.bau, eff = D.bau, names = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.name || v])), none = { '': 'Nicht gewählt' };
-    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`, alt = weg.filter(istAlt), neu = weg.filter(t => !istAlt(t));
+    const start = `Startwert: ${E.FUNDAMENTE[eff.start.fundament]}`, alt = weg.filter(istAlt), neu = weg.filter(t => !istAlt(t)), sichern = altStaende().map((_, i) => `<button data-do="sichern" data-nr="${i}">${i ? 'Noch älteren' : 'Alten'} Stand als Datei sichern</button>`).join('');
     $('v-bau').innerHTML = `<div class="sheet"><h2>Gebäude</h2><p>Was du hier wählst, setzt nur Startwerte. Was du selbst eingestellt hast, bleibt immer erhalten.</p>${NOTE}<div class="form">`
       + choice('art', 'Gebäudeart', b.art, { ...none, ...names(E.ARTEN) }) + choice('land', 'Land', b.land, { ...none, ...E.LAENDER }) + choice('fundament', 'Fundament', b.fundament, { '': start, ...E.FUNDAMENTE })
-      + `</div>${weg.length ? `<div class="issue">${alt.map(t => `<p>${esc(t)}.</p>`).join('')}${neu.length ? `${neu.length === 1 ? 'Eine Angabe' : neu.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(neu.slice(0, 20).join('; '))}${neu.length > 20 ? ` und ${neu.length - 20} weitere` : ''}.` : ''}<div class="row">${altStand() === null ? '' : '<button data-do="sichern">Alten Stand als Datei sichern</button>'}<button data-do="gelesen">${altText === null ? 'Gelesen' : 'Gelesen, alten Stand verwerfen'}</button></div></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
+      + `</div>${weg.length ? `<div class="issue">${alt.map(t => `<p>${esc(t)}.</p>`).join('')}${neu.length ? `${neu.length === 1 ? 'Eine Angabe' : neu.length + ' Angaben'} aus der zuletzt gelesenen Datei nicht übernommen, wo es Startwerte gibt, gelten diese: ${esc(neu.slice(0, 20).join('; '))}${neu.length > 20 ? ` und ${neu.length - 20} weitere` : ''}.` : ''}<div class="row">${alt.length ? sichern : ''}<button data-do="gelesen">${altText === null ? 'Gelesen' : 'Gelesen, alten Stand verwerfen'}</button></div></div>` : ''}${sichern && !alt.length ? `<p>Im Browser liegt noch die Kopie eines alten Stands, der sich nicht öffnen ließ.</p><div class="row">${sichern}<button data-do="loeschen">Kopie endgültig löschen</button></div>` : ''}${grundHTML()}${balkenHTML()}${['platte', 'boden', 'wand', 'innenwand', 'decke', 'dach'].map(t => schichtHTML(t)).join('')}${plattenHTML()}${stoffHTML()}${b.land ? landHTML(b.land) : ''}</div>`;
   }
   /* Fundament: Maße, Plan, Mengen und Vergleich mit der Frosttiefe des Landes */
   const frost = () => { const w = model.bau.land && Laender.WERTE[model.bau.land]; return w ? w.frost : null; };
@@ -436,7 +436,8 @@
       + p.gruppen.map(g => { const k = g.key, auf = alles || offen.has(k); return alles ? plattenTeil(g) : `<details data-platte="${k}" ${auf ? 'open' : ''}><summary>${g.zeichen}: ${esc(g.name)}, ${mm(g.d)} mm: Verlegung, Teile und Zuschnitt</summary><div>${auf ? plattenTeil(g) : ''}</div></details>`; }).join('');
   }
   $('v-bau').addEventListener('click', e => {
-    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); try { localStorage.setItem(KEY + '.gelesen', JSON.stringify(Aufbau.fremde(model))); } catch (e) { /* dann steht die Meldung beim nächsten Start noch einmal da */ } draw(); } if (e.target.dataset.do === 'sichern' && altStand() !== null) download('Ständerwerk alter Stand.json', altStand(), 'application/json');
+    if (e.target.dataset.do === 'gelesen') { altText = null; store(); merk([]); try { localStorage.setItem(KEY + '.gelesen', JSON.stringify(Aufbau.fremde(model))); } catch (e) { /* dann steht die Meldung beim nächsten Start noch einmal da */ } draw(); } if (e.target.dataset.do === 'sichern') { const t = altStaende()[+e.target.dataset.nr || 0]; if (t !== undefined) download('Ständerwerk alter Stand.json', t, 'application/json'); }
+    if (e.target.dataset.do === 'loeschen') { try { localStorage.removeItem(KEY + '.defekt'); } catch (f) { flash('Der Browser lässt das Löschen nicht zu'); } draw(); }
   });
   $('v-bau').addEventListener('toggle', e => {
     const d = e.target, k = d.dataset && d.dataset.platte; if (!k) return; if (!d.open) { offen.delete(k); return; }
@@ -706,7 +707,7 @@
     let text = null, alt = []; try { text = localStorage.getItem(KEY); alt = JSON.parse(localStorage.getItem(KEY + '.weg')); } catch (e) { /* ohne Speicher oder ohne alte Meldung */ }
     alt = Array.isArray(alt) ? alt.filter(t => typeof t === 'string') : [];
     if (text) try { const { m, w, fremd } = lies(text); D = E.derive(m); model = m; let gelesen = [];   // unbekannte Baustoffe bleiben im Modell, deshalb nur melden, was noch nicht gelesen ist
-      try { gelesen = JSON.parse(localStorage.getItem(KEY + '.gelesen')) || []; } catch (e) { /* dann noch einmal melden */ }
+      try { const g = JSON.parse(localStorage.getItem(KEY + '.gelesen')); if (Array.isArray(g)) gelesen = g; } catch (e) { /* dann noch einmal melden */ }
       merk([...new Set([...alt, ...w, ...fremd.filter(t => !gelesen.includes(t))])]); return; } catch (e) {
       let kopie = false; try { const da = localStorage.getItem(KEY + '.defekt'); if (da === null) localStorage.setItem(KEY + '.defekt', text); kopie = da === null || da === text; } catch (f) { /* kein Platz für die Kopie, die Meldung sagt es */ }
       if (!kopie) altText = text; merk([`Dein gespeicherter Stand ließ sich nicht öffnen (${grund(e)}), deshalb ist das Beispielhaus offen. ` + (kopie ? 'Eine Kopie bleibt im Browser, du kannst sie hier als Datei sichern' : 'Er ist die einzige Fassung: Sichere ihn als Datei, bevor du auf „Gelesen“ drückst. Bis dahin speichert das Tool nicht automatisch'), ...alt.filter(t => !istAlt(t))]);

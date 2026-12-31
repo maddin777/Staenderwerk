@@ -136,7 +136,7 @@
 
   /* Innenwände: nur die Dämmung ist wählbar. Die Beplankung folgt der Raumseite der Außenwand und zählt im Gewicht beidseitig mit. Kein U-Wert, sie trennen beheizte Räume */
   function innenwaende(model, D) {
-    const teil = 'innenwand', F = flaechen(D, teil), waende = D.walls.filter(w => w.cls !== 'ext'); if (!waende.length) return { teil, leer: '' }; if (!(F.gefach > 0)) return { teil, leer: 'Nicht berechenbar: Die Öffnungen nehmen die ganze Wand ein.' };
+    const teil = 'innenwand', F = flaechen(D, teil), waende = D.walls.filter(w => w.cls !== 'ext'); if (!waende.length) return { teil, leer: '' }; if (!(F.gefach > 0)) return { teil, leer: `Nicht berechenbar: ${waende.every(w => w.pieces.length) ? 'Die Öffnungen nehmen die ganze Wand ein' : waende.some(w => w.pieces.length) ? 'Die Innenwände sind zu kurz für ein Ständerwerk oder ganz von Öffnungen eingenommen' : 'Die Innenwände sind zu kurz für ein Ständerwerk'}.` };
     const list = schichten(model, teil), e = list[0], bekl = schichten(model, 'wand').find(q => q.platz === 'innen'), f = Math.min(1, F.holz / F.gefach), hinweise = [], fehlt = [], sag = (text, stufe = 'info') => hinweise.push({ text, stufe });
     if (e.fremd) sag(`${platzName(teil, e.platz)}: Der Baustoff „${e.fremd}“ aus der Datei ist unbekannt, gerechnet wird mit dem Startwert`, 'warn'); else if (e.stumm.length) sag(`${platzName(teil, e.platz)}: Angaben aus der Datei, die nicht zu ${e.m ? e.m.name : 'dieser Schicht'} passen, zählen nicht (${e.stumm.join(', ')})`, 'warn');
     if (e.m) { e.flaeche = F.gefach * (1 - f); if (e.mass === null) fehlt.push(e.m.name); else e.kg = e.mass * e.flaeche; } else sag(UNGEDAEMMT);

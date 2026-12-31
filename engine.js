@@ -1056,7 +1056,7 @@
   /* Grenze für Häuser, deren Berechnung den Browser anhalten würde. Gilt beim Zeichnen und für Dateien. Leer heißt: passt */
   function zuGross(m) {
     const alle = [...m.segs, ...m.ops, ...(m.beams || []), ...(m.posts || [])]; if (alle.some(o => Object.values(o).some(v => typeof v === 'number' && !(Math.abs(v) <= 1e6)))) return 'Ein Maß liegt zu weit außerhalb';
-    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; const flaeche = weit(x) * weit(y), R = m.rules; if (weit(x) > 1e5 || weit(y) > 1e5 || flaeche > 3.6e9) return 'Das Haus ist größer als 100 m oder 3.600 m², das berechnet das Tool nicht'; if (R && R.panelW * R.panelH > 0 && flaeche / (R.panelW * R.panelH) > 5500) return 'Für ein Haus dieser Größe sind die Platten zu klein, das berechnet das Tool nicht';
+    const x = m.segs.flatMap(s => [s.x1, s.x2]), y = m.segs.flatMap(s => [s.y1, s.y2]), weit = l => l.length ? Math.max(...l) - Math.min(...l) : 0; const flaeche = weit(x) * weit(y), R = m.rules; if (weit(x) > 1e5 || weit(y) > 1e5 || flaeche > 3.6e9) return 'Das Haus ist größer als 100 m oder 3.600 m² (Rechteck um alle Wände), das berechnet das Tool nicht'; if (R && R.panelW * R.panelH > 0 && flaeche / (R.panelW * R.panelH) > 5500) return 'Für ein Haus dieser Größe sind die Platten zu klein, das berechnet das Tool nicht';
     return new Set(x.map(r1)).size * new Set(y.map(r1)).size > 400 ? 'Zu viele verschiedene Wandachsen, das berechnet das Tool nicht' : '';
   }
   /* Fremde oder ältere Dateien nur mit geprüften Zahlen übernehmen. weg sammelt, was nicht übernommen wurde; die Oberfläche zeigt es an */
