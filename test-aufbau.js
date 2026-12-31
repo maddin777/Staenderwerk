@@ -656,6 +656,22 @@ test('Fugen: Wandflächen einmal gezählt, Holz der verlängerten Wand zählt, H
   let flaechen = 0; for (let w = 3000; w <= 9000; w += 700) for (let h = 3000; h <= 8000; h += 900) for (const fundament of ['punkt', 'platte']) { const m = { ...haus(w, h), bau: { art: '', land: '', fundament }, balken: { boden: 'holz' } }, D = E.derive(m); for (const f of A.seiten(m, D).filter(f => /^boden/.test(f.teil))) { const s = stoesse(f); flaechen++; assert.strictEqual(s.n, 0, `${w}×${h} ${fundament}: Stöße in einer Linie`); assert.strictEqual(s.t.kreuz, 0); assert.deepStrictEqual(A.fugen(f, s.t.teile), [], `${w}×${h} ${fundament}`); } } assert(flaechen > 200);
   const b = { ...E.example(), bau: { art: '', land: '', fundament: 'punkt' }, balken: { bodenCC: 400 } }, f = A.seiten(b, E.derive(b)).find(x => x.teil === 'bodenOben'), s = stoesse(f); assert(s.n > 0 && s.n <= 8 && s.t.kreuz === s.n, [s.n, s.t.kreuz].join()); assert(plan(b).includes(`nicht gegen die Nachbarreihe versetzt sind, weil dort kein anderer Balken trägt: Holzboden oben: ${s.n}`), plan(b));
 });
+test('Holzboden bei L- und U-Form: Reihen enden am Boden, Stöße gezählt wie sie liegen', () => {
+  const L_ = (a, b, w) => E.addSegs(E.roomSegs(0, 0, a, b), E.roomSegs(0, b, w, b + 4000)), U_ = (a, b, w) => E.addSegs(L_(a, b, w), E.roomSegs(a - w, b, a, b + 4000)); let haeuser = 0, streifen = 0, kreuze = 0;
+  const pruefe = (segs, fundament) => {
+    const m = { ...haus(5000, 4000), segs, bau: { art: '', land: '', fundament }, balken: { boden: 'holz' } }, D = E.derive(m); haeuser++; let schmal = false;
+    for (const f of A.seiten(m, D).filter(f => /^boden/.test(f.teil))) {
+      const { teile, kreuz } = A.belegen(f, 1250, 2500), reihen = []; for (const p of teile) { assert(p.b <= 1250.1 && p.l <= 2500.1); for (const q of teile) if (p !== q) for (const r of p.rects) for (const s of q.rects) if (Math.abs(r[2] - s[0]) < 0.3 && Math.min(r[3], s[3]) - Math.max(r[1], s[1]) > 1) { const i = Math.floor((Math.max(r[1], s[1]) + 1) / 1250); (reihen[i] = reihen[i] || new Set()).add(Math.round(r[2])); } }
+      let n = 0; reihen.forEach((r, i) => { if (reihen[i - 1]) n += [...r].filter(x => [...reihen[i - 1]].some(y => Math.abs(x - y) < 200)).length; }); assert.strictEqual(kreuz, n, 'Zähler'); kreuze += n; assert(Math.abs(teile.reduce((s, t) => s + t.A, 0) - E.area(D.slabRects.concat(f.teil === 'bodenOben' ? D.walls.map(E.wallRect) : []))) < 100, 'Fläche');
+      if (teile.some(t => t.box[2] - t.box[0] < 150)) schmal = true;
+    }
+    if (schmal) streifen++; return A.plattenplan(m, D);
+  };
+  const p = pruefe(L_(6000, 3000, 2000), 'platte'); assert(!/versetzt sind/.test(p.hinweise.join()), p.hinweise.join()); assert(p.gruppen.find(g => g.d === 22).pos.every(q => q.l >= 150 && q.b >= 150));
+  for (let a = 6000; a <= 10000; a += 1000) for (let b = 3000; b <= 5000; b += 1000) for (const w of [2000, 2500, 3000]) for (const fu of ['platte', 'punkt']) { pruefe(L_(a, b, w), fu); if (a >= 2 * w + 1000) pruefe(U_(a, b, w), fu); }
+  for (const [w, h] of [[3130, 3000], [4430, 3000], [4430, 3750]]) assert(pruefe(E.addSegs([], E.roomSegs(0, 0, w, h)), 'platte').gruppen.find(g => g.d === 22).pos.every(q => q.l >= 150), `${w}×${h}: Streifen am Rand`);
+  assert(haeuser > 150 && kreuze > 50 && streifen <= haeuser / 10, [haeuser, kreuze, streifen].join());
+});
 test('laender.js und aufbau.js sind in Seite und Weitergabe-Datei enthalten', () => {
   const page = fs.readFileSync(__dirname + '/index.html', 'utf8'), at = f => page.indexOf(`<script src="${f}"></script>`);
   assert(at('laender.js') > 0 && at('laender.js') < at('app.js')); assert(at('aufbau.js') > 0 && at('aufbau.js') < at('app.js')); const all = require('./build.js').html(); assert(all.includes('root.Laender =') && all.includes('root.Aufbau ='));

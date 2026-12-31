@@ -307,19 +307,24 @@
     }
     return [...out.values()];
   }
+  function strecken(f, v0, v1) {   // Stücke einer Reihe, in denen Boden liegt, und die Ränder des Bodens darin (bei L- und U-Form auch mitten in der Reihe)
+    const r = teileIn(f, [0, v0, f.b, v1]).flatMap(t => t.rects), stuecke = [], an = (k, x) => r.filter(q => Math.abs(q[k] - x) < 0.05).map(q => q[1]).sort((p, q) => p - q).join();
+    for (const [a, b] of r.map(q => [q[0], q[2]]).sort((p, q) => p[0] - q[0])) { const s = stuecke[stuecke.length - 1]; if (s && a < s[1] + 0.15) s[1] = Math.max(s[1], b); else stuecke.push([a, b]); }
+    return { stuecke, raender: [...new Set(r.flatMap(q => [q[0], q[2]]))].filter(x => an(0, x) !== an(2, x)) };
+  }
+  const stoesse = teile => { const r = teile.flatMap((t, i) => (t.rects || []).map(q => ({ i, q }))); return [...new Set(r.filter(a => r.some(b => a.i !== b.i && Math.abs(a.q[2] - b.q[0]) < 0.3 && Math.min(a.q[3], b.q[3]) - Math.max(a.q[1], b.q[1]) > 1)).map(a => Math.round(a.q[2])))]; };   // wo in einer Reihe wirklich zwei Platten aneinanderliegen
   function belegen(f, W, H) {   // Fläche in Platten W × H teilen; b und l eines Teils zählen in Plattenbreite und Plattenlänge
-    const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0, kreuz = 0, vor = [], reihe = [];
-    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) for (let u = 0, first = true; u < f.b - 0.15; first = false) {
-      if (first) { vor = reihe; reihe = []; }
-      const max = first && f.versatz && n % 2 ? A / 2 : A; let e = Math.min(u + max, f.b);
-      if (e < f.b - 0.15 && f.holz && !f.raster) {    // Holzboden: erst ein Balken, der die ganze Reihe trägt, dann Abstand zur Fuge der Reihe davor, dann die längste Platte
-        const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0];
-        e = kurz(frisch(nah(ganz))) || kurz(nah(ganz)) || kurz(frisch(nah(alle))) || kurz(nah(alle)) || e; if (vor.some(y => Math.abs(e - y) < 200)) kreuz++; reihe.push(e);
+    const A = f.steht ? W : H, B = f.steht ? H : W, teile = []; let frei = 0, kreuz = 0, vor = []; const boden = !!f.holz && !f.steht && !f.raster;
+    for (let v = 0, n = 0; v < f.h - 0.15; v += B, n++) { const start = teile.length, { stuecke, raender } = boden ? strecken(f, v, Math.min(v + B, f.h)) : { stuecke: [[0, f.b]] }; for (const [von, ende] of stuecke) for (let u = von, first = true; u < ende - 0.15; first = false) {
+      const max = first && f.versatz && n % 2 && !(boden && ende - u <= A + 0.1) ? A / 2 : A; let e = Math.min(u + max, ende);
+      if (e < ende - 0.15 && boden) {   // Holzboden: erst ein Balken, der die ganze Reihe trägt, dann kein Streifen unter 150 mm am Rand, dann Abstand zur Fuge der Reihe davor, dann die längste Platte
+        const { ganz, alle } = achsen(f, v, Math.min(v + B, f.h)), nah = l => l.filter(x => x > u + A / 5 && x <= u + A + 0.1), breit = l => l.filter(x => raender.every(y => Math.abs(x - y) < 0.2 || Math.abs(x - y) >= 150)), frisch = l => l.filter(x => !vor.some(y => Math.abs(x - y) < 200)), kurz = l => l.filter(x => x <= e + 0.1).pop() || l[0], wahl = l => kurz(frisch(breit(l))) || kurz(breit(l)) || kurz(frisch(l)) || kurz(l);
+        e = wahl(nah(ganz)) || wahl(nah(alle)) || e;
       }
-      if (e < f.b - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
+      if (e < ende - 0.15 && f.raster) { const r = f.raster.filter(x => x > u + 1 && x <= e + 0.1).pop() || (max < A && f.raster.filter(x => x > u + 1 && x <= u + A + 0.1)[0]); if (r) e = r; else if (f.raster.length) frei++; }
       for (const t of teileIn(f, [u, v, e, Math.min(v + B, f.h)])) { const x = Math.min(A, t.box[2] - t.box[0]), y = Math.min(B, t.box[3] - t.box[1]); teile.push({ ...t, flaeche: f, b: f.steht ? x : y, l: f.steht ? y : x, form: form(f, t) }); }
       u = e;
-    }
+    } if (boden) { const s = stoesse(teile.slice(start)); kreuz += s.filter(x => vor.some(y => Math.abs(x - y) < 200)).length; vor = s; } }
     return { teile, frei, kreuz };
   }
   function zuschneiden(teile, W, H, kerf) {   // Teile auf Platten verteilen: große zuerst, jedes in den Rest, in dem am wenigsten übrig bleibt; geschnitten wird immer durch
